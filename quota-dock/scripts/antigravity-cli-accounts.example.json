@@ -1,0 +1,12 @@
+{
+  "accounts": [
+    {
+      "id": "antigravity",
+      "label": "ATG 1"
+    },
+    {
+      "id": "antigravity_profile_2",
+      "label": "ATG 2"
+    }
+  ]
+}
