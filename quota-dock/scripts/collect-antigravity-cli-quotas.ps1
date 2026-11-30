@@ -233,7 +233,7 @@ function ConvertTo-SanitizedWindowList {
 function Read-PreviousSnapshots {
     param([string]$Path)
 
-    $map = @{}
+    $map = New-Object System.Collections.Hashtable ([System.StringComparer]::Ordinal)
     if ([string]::IsNullOrWhiteSpace($Path) -or -not [System.IO.File]::Exists($Path)) {
         return $map
     }
@@ -242,7 +242,7 @@ function Read-PreviousSnapshots {
         $text = [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
         if ([string]::IsNullOrWhiteSpace($text)) { return $map }
         $doc = $text | ConvertFrom-Json
-        if ($null -eq $doc -or -not $doc.PSObject.Properties['accounts']) { return $map }
+        if ($null -eq $doc -or $doc.version -ne 1) { return $map }
 
         foreach ($acc in @($doc.accounts)) {
             if ($null -eq $acc -or -not $acc.PSObject.Properties['id']) { continue }
@@ -301,14 +301,10 @@ function Remove-JunctionSafely {
     param([string]$JunctionPath)
 
     if ([string]::IsNullOrWhiteSpace($JunctionPath)) { return }
-    if (-not [System.IO.Directory]::Exists($JunctionPath)) { return }
-
     $item = Get-Item -LiteralPath $JunctionPath -Force -ErrorAction SilentlyContinue
-    if ($null -ne $item) {
-        $isReparse = (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
-        if (-not $isReparse) {
-            throw "Refusing to remove non-reparse directory as junction: $JunctionPath"
-        }
+    if ($null -eq $item) { return }
+    if (-not ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+        throw "Refusing to remove non-reparse directory as junction: $JunctionPath"
     }
 
     # Directory.Delete(path, false) removes only the junction reparse point without following its target.
@@ -412,8 +408,11 @@ function Invoke-AgyUsageForProfile {
                 }
             }
 
-            # Ensure async stream reads finish after process exit.
-            $process.WaitForExit()
+        # A child process can keep redirected handles open after the CLI exits.
+        $reads = [System.Threading.Tasks.Task[]]@($stdoutTask, $stderrTask)
+        if (-not [System.Threading.Tasks.Task]::WaitAll($reads, 3000)) {
+            return @{ state = 'unavailable'; windows = @() }
+        }
             $stdout = $stdoutTask.GetAwaiter().GetResult()
             $stderr = $stderrTask.GetAwaiter().GetResult()
             $exitCode = $process.ExitCode
@@ -540,8 +539,14 @@ function Invoke-AgyUsageForProfile {
     }
     finally {
         Remove-JunctionSafely -JunctionPath $junctionPath
-        if ([System.IO.Directory]::Exists($tempRoot)) {
-            [System.IO.Directory]::Delete($tempRoot, $true)
+        $root = Get-Item -LiteralPath $tempRoot -Force -ErrorAction SilentlyContinue
+        if ($null -ne $root) {
+            $tempParent = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd('\')
+            if ($root.Parent.FullName -ne $tempParent -or $root.Name -notmatch '^qd-agy-[a-f0-9]{32}$' -or
+                ($root.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+                throw "Unexpected temporary profile directory: $tempRoot"
+            }
+            [System.IO.Directory]::Delete($root.FullName, $true)
         }
     }
 }
@@ -602,21 +607,20 @@ foreach ($account in $configuredAccounts) {
     $label = [string]$account['label']
     $prev = if ($previousById.ContainsKey($id)) { $previousById[$id] } else { $null }
 
-    $collection = $null
-    if ([string]::IsNullOrWhiteSpace($resolvedAgy) -or [string]::IsNullOrWhiteSpace($resolvedT3UserData)) {
-        $collection = @{
-            state   = 'unavailable'
-            windows = @()
+    $collection = @{ state = 'unavailable'; windows = @() }
+    if ($resolvedAgy -and $resolvedT3UserData) {
+        try {
+            $hash = Get-Sha256Hex -Value $id
+            $profileAcpDir = Join-Path $resolvedT3UserData "providers\antigravity\$hash\antigravity-acp"
+            $collection = Invoke-AgyUsageForProfile `
+                -AgyExecutable $resolvedAgy `
+                -ProfileAcpDir $profileAcpDir `
+                -PrintTimeoutSecs $PrintTimeoutSeconds `
+                -ProcessTimeoutSecs $TimeoutSeconds
         }
-    }
-    else {
-        $hash = Get-Sha256Hex -Value $id
-        $profileAcpDir = Join-Path $resolvedT3UserData ("providers\antigravity\$hash\antigravity-acp")
-        $collection = Invoke-AgyUsageForProfile `
-            -AgyExecutable $resolvedAgy `
-            -ProfileAcpDir $profileAcpDir `
-            -PrintTimeoutSecs $PrintTimeoutSeconds `
-            -ProcessTimeoutSecs $TimeoutSeconds
+        catch {
+            # A local probe failure must not prevent refreshing the other accounts.
+        }
     }
 
     $state = [string]$collection['state']

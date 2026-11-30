@@ -71,9 +71,10 @@ function New-CollectorTaskXml {
     )
 
     $logonTrigger = New-ScheduledTaskTrigger -AtLogOn -User $CurrentUser
-    $repetition = (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes $EveryMinutes)).Repetition
-    $repetition.StopAtDurationEnd = $false
-    $logonTrigger.Repetition = $repetition
+    $periodicTrigger = New-ScheduledTaskTrigger -Once `
+        -At (Get-Date).AddMinutes($EveryMinutes) `
+        -RepetitionInterval (New-TimeSpan -Minutes $EveryMinutes)
+    $periodicTrigger.Repetition.StopAtDurationEnd = $false
 
     $taskAction = New-ScheduledTaskAction -Execute $PsExecutable -Argument $TaskArguments
     $taskSettings = New-ScheduledTaskSettingsSet `
@@ -90,7 +91,7 @@ function New-CollectorTaskXml {
 
     $taskObj = New-ScheduledTask `
         -Action $taskAction `
-        -Trigger $logonTrigger `
+        -Trigger @($logonTrigger, $periodicTrigger) `
         -Settings $taskSettings `
         -Principal $taskPrincipal `
         -Description 'QuotaDock Antigravity CLI local quota snapshot collector'

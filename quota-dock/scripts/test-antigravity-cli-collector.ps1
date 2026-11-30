@@ -239,8 +239,8 @@ public static class MockAgy {
     Assert-True ($LASTEXITCODE -eq 0) 'Task PrintXml failed'
     [xml]$parsedTask = $xmlOutput
     Assert-True ($null -ne $parsedTask.Task.Triggers.LogonTrigger) 'Task must use LogonTrigger'
-    Assert-True ($parsedTask.Task.Triggers.LogonTrigger.Repetition.Interval -eq 'PT5M') 'Task repetition must be PT5M'
-    Assert-True ($parsedTask.Task.Triggers.LogonTrigger.Repetition.StopAtDurationEnd -eq 'false') 'Task repetition must not stop at duration end'
+    Assert-True ($parsedTask.Task.Triggers.TimeTrigger.Repetition.Interval -eq 'PT5M') 'Task must repeat every five minutes without a new logon'
+    Assert-True ($parsedTask.Task.Triggers.TimeTrigger.Repetition.StopAtDurationEnd -eq 'false') 'Task repetition must not stop at duration end'
     Assert-True ($parsedTask.Task.Settings.MultipleInstancesPolicy -eq 'IgnoreNew') 'Task must ignore concurrency (IgnoreNew)'
     Assert-True ($parsedTask.Task.Settings.Hidden -eq 'true') 'Task must be hidden'
     Assert-True ($parsedTask.Task.Principals.Principal.RunLevel -eq 'LeastPrivilege') 'Task must run unprivileged'
