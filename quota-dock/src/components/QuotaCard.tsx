@@ -52,7 +52,8 @@ const formatReset = (iso: string | null, nowMs = Date.now()): string | null => {
 
 const normalizeFamily = (raw: string): string => {
   const trimmed = raw.trim();
-  if (/^claude\s*\/\s*gpt$/i.test(trimmed)) return "Claude e GPT";
+  if (/^gemini models$/i.test(trimmed)) return "Gemini";
+  if (/^claude\s*(?:\/|and)\s*gpt(?: models)?$/i.test(trimmed)) return "Claude e GPT";
   return trimmed;
 };
 
@@ -225,7 +226,8 @@ export const QuotaCard: React.FC<{
     ? s.models.filter((m) => m.sourceExact)
     : [];
   const hasDetailsBody =
-    rows.length > 0 || detailWarnings.length > 0 || exactModels.length > 0;
+    resetEntries.length > 0 || (rows.length > 0 && !!s.note) ||
+    detailWarnings.length > 0 || exactModels.length > 0;
 
   return (
     <section
@@ -293,7 +295,7 @@ export const QuotaCard: React.FC<{
       {hasDetailsBody ? (
         <details className="source-details">
           <summary>
-            <span>{sourceSummary}</span>
+            <span>{resetEntries.length ? "Renovações" : "Detalhes"}</span>
             <ChevronDown
               size={12}
               className="details-summary-chevron"
@@ -301,6 +303,7 @@ export const QuotaCard: React.FC<{
             />
           </summary>
           <div className="details-body">
+            <div>{sourceSummary}</div>
             {resetEntries.length > 0 && (
               <div className="reset-list">
                 {resetEntries.map((entry) => (
@@ -311,17 +314,8 @@ export const QuotaCard: React.FC<{
                 ))}
               </div>
             )}
-            {rows.length > 0 && (
-              <p className="details-note">
-                Percentuais{" "}
-                {old
-                  ? "da última leitura, que pode ter mudado"
-                  : "restantes, informados pelo provedor"}
-                .
-                {usesModelSummary
-                  ? " Resumo: menor saldo informado por família."
-                  : ""}
-              </p>
+            {usesModelSummary && (
+              <p className="details-note">Resumo: menor saldo informado por família.</p>
             )}
             {rows.length > 0 && s.note && <p className="details-note">{s.note}</p>}
             {detailWarnings.map((w, i) => (

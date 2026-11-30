@@ -125,8 +125,8 @@ export const SettingsView: React.FC = () => {
 
             <label className="setting-row">
               <span className="setting-row-text">
-                Atualização automática
-                <small>Também consulta ao abrir a janela.</small>
+                Intervalo de atualização do painel
+                <small>O painel também é atualizado ao abrir.</small>
               </span>
               <select
                 disabled={saving}

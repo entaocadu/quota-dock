@@ -243,7 +243,7 @@ summary:focus-visible {
 }
 
 .account-name {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
   text-overflow: ellipsis;
@@ -319,7 +319,7 @@ summary:focus-visible {
 }
 
 .quota-value {
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;

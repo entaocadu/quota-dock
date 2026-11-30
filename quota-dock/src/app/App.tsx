@@ -49,12 +49,12 @@ function groupSnapshots(snapshots: QuotaSnapshot[]): SnapshotGroup[] {
   return groups;
 }
 
-function formatCollectionTime(snapshots: QuotaSnapshot[], fallback: string | null): string | null {
+function formatCollectionTime(snapshots: QuotaSnapshot[]): string | null {
+  const antigravity = snapshots.filter((s) => s.origin === "antigravity_cli_snapshot");
   let latestMs = -Infinity;
-  for (const s of snapshots) {
-    const raw = s.observedAt || s.attemptedAt;
-    if (!raw) continue;
-    const ms = new Date(raw).getTime();
+  for (const s of antigravity.length ? antigravity : snapshots) {
+    if (!s.observedAt) continue;
+    const ms = new Date(s.observedAt).getTime();
     if (Number.isFinite(ms) && ms > latestMs) {
       latestMs = ms;
     }
@@ -65,7 +65,7 @@ function formatCollectionTime(snapshots: QuotaSnapshot[], fallback: string | nul
       minute: "2-digit",
     });
   }
-  return fallback;
+  return null;
 }
 
 export const App: React.FC = () => {
@@ -73,14 +73,9 @@ export const App: React.FC = () => {
   const [snapshots, setSnapshots] = useState<QuotaSnapshot[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [lastAttempt, setLastAttempt] = useState<string | null>(null);
   const loading = useRef(false);
   const panel = useRef<HTMLDivElement>(null);
   const motion = useRef<FlyoutMotion | null>(null);
-  const [, setWindowPreferences] = useState({
-    pinned: false,
-    showInTaskbar: false,
-  });
   const content = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -119,23 +114,12 @@ export const App: React.FC = () => {
       listen<number>("flyout-closing", (e) => {
         void controller.close(e.payload).catch(() => {});
       }),
-      listen<{ pinned: boolean; showInTaskbar: boolean }>(
-        "window-preferences",
-        (e) => setWindowPreferences(e.payload),
-      ),
     ];
+    // Subscribe first so the first opening request cannot be missed during startup.
     void Promise.all(registrations)
       .then(async () => {
-        const state = await invoke<{
-          openingToken: number | null;
-          pinned: boolean;
-          showInTaskbar: boolean;
-        }>("get_window_state");
+        const state = await invoke<{ openingToken: number | null }>("get_window_state");
         if (disposed) return;
-        setWindowPreferences({
-          pinned: state.pinned,
-          showInTaskbar: state.showInTaskbar,
-        });
         if (state.openingToken !== null)
           void controller.open(state.openingToken).catch(() => {});
       })
@@ -163,12 +147,6 @@ export const App: React.FC = () => {
       setError("Falha ao atualizar. A leitura anterior pode ter mudado.");
       setSnapshots((prev) => prev.map((s) => ({ ...s, status: "stale" })));
     } finally {
-      setLastAttempt(
-        new Date().toLocaleTimeString("pt-BR", {
-          hour: "2-digit",
-          minute: "2-digit",
-        }),
-      );
       setRefreshing(false);
       loading.current = false;
     }
@@ -183,12 +161,6 @@ export const App: React.FC = () => {
     const listeners = [
       listen<QuotaSnapshot[]>("quotas-updated", (e) => {
         setSnapshots(e.payload);
-        setLastAttempt(
-          new Date().toLocaleTimeString("pt-BR", {
-            hour: "2-digit",
-            minute: "2-digit",
-          }),
-        );
       }),
       listen("trigger-refresh", () => void loadOverview(true)),
       listen("flyout-opening", () => {
@@ -206,8 +178,8 @@ export const App: React.FC = () => {
 
   const groups = useMemo(() => groupSnapshots(snapshots), [snapshots]);
   const collectionTime = useMemo(
-    () => formatCollectionTime(snapshots, lastAttempt),
-    [snapshots, lastAttempt],
+    () => formatCollectionTime(snapshots),
+    [snapshots],
   );
   const attentionCount = useMemo(
     () =>
@@ -223,14 +195,13 @@ export const App: React.FC = () => {
       ? { label: "Sincronizando", tone: "busy" }
       : attentionCount > 0
         ? {
-            label: `${attentionCount} ${attentionCount === 1 ? "atenção" : "atenções"}`,
+            label: attentionCount === 1
+              ? "1 conta requer atenção"
+              : `${attentionCount} contas requerem atenção`,
             tone: "attention",
           }
         : snapshots.length > 0
-          ? {
-              label: `${snapshots.length} ${snapshots.length === 1 ? "conta" : "contas"}`,
-              tone: "ok",
-            }
+          ? { label: "Em dia", tone: "ok" }
           : { label: "Sem contas", tone: "busy" };
 
   return (

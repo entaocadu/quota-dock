@@ -74,7 +74,7 @@ describe("QuotaCard truthful presentation", () => {
       windows: [
         {
           id: "0:Gemini:5h",
-          label: "Gemini · 5h",
+          label: "Gemini Models · 5h",
           usedPercent: 19,
           remainingPercent: 81,
           windowSeconds: 18000,
@@ -94,7 +94,7 @@ describe("QuotaCard truthful presentation", () => {
         },
         {
           id: "2:Claude/GPT:5h",
-          label: "Claude/GPT · 5h",
+          label: "Claude and GPT models · 5h",
           usedPercent: 100,
           remainingPercent: 0,
           windowSeconds: 18000,
@@ -136,6 +136,7 @@ describe("QuotaCard truthful presentation", () => {
     expect(html).toContain("quota-value low");
     expect(html).toContain("quota-value critical");
     expect(html).toContain("<details");
+    expect(html).toContain("Renovações");
     expect(html).toContain('class="reset-time"');
     expect(html).toContain("Renova ");
     expect(html).not.toContain("Resumo: menor saldo informado por família.");
