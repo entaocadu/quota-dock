@@ -12,10 +12,10 @@ O QuotaDock suporta acompanhar quotas obtidas via Antigravity CLI / T3 como font
 
 O instalador NSIS e a versão portátil distribuem a pasta `antigravity-quota/` ao lado do executável `QuotaDock.exe` contendo os scripts de runtime `collect-antigravity-cli-quotas.ps1` e `register-antigravity-quota-task.ps1`, além do modelo de configuração `antigravity-cli-accounts.example.json`.
 
-**O instalador não registra tarefas nem inicia coletas por padrão.** A integração é estritamente opcional e requer apenas uma configuração inicial por usuário:
+Para ativar essa integração, configure o coletor uma vez no mesmo usuário Windows que usa o Antigravity CLI no T3 Code.
 
-1. A partir da pasta instalada ou extraída do pacote portátil, crie o arquivo de configuração de contas `%APPDATA%\QuotaDock\antigravity-cli-accounts.json` (ou ao lado do coletor) com base no exemplo `antigravity-cli-accounts.example.json`.
-2. Configure os identificadores fictícios/locais de perfil e seus rótulos de exibição:
+1. Use `antigravity-quota\antigravity-cli-accounts.example.json` como modelo para criar `%APPDATA%\QuotaDock\antigravity-cli-accounts.json`.
+2. Substitua os IDs do exemplo pelos identificadores dos seus perfis no T3 Code e escolha o texto de cada cartão em `label`.
    ```json
    {
      "accounts": [
@@ -25,13 +25,15 @@ O instalador NSIS e a versão portátil distribuem a pasta `antigravity-quota/` 
    }
    ```
    Nenhuma credencial ou token é escrito nesse arquivo; o coletor utiliza os perfis locais já autorizados pelo Antigravity CLI / T3.
-3. No PowerShell, execute o comando de registro único:
+3. Abra o PowerShell na pasta instalada ou extraída e registre o coletor.
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File .\antigravity-quota\register-antigravity-quota-task.ps1 -Action Register
    ```
    Esse comando compila um launcher C# sem janela (`quotadock-quota-runner.exe`) e registra a tarefa no Agendador do Windows configurada exclusivamente para execução sob demanda (sem timers de repetição).
-4. **Uso diário:** após o registro único, basta clicar no botão **Atualizar quotas** no painel do QuotaDock. O monitor solicita a execução da tarefa de forma concorrente e lê o arquivo atômico `%APPDATA%\QuotaDock\antigravity-cli-quotas.json`. Não há piscar de tela de console, temporizadores contínuos ou senhas salvas.
-5. Para desativar ou remover a tarefa a qualquer momento:
+4. Clique em **Atualizar quotas** no painel. O coletor consulta até quatro perfis em paralelo, sem janela de terminal, e salva a leitura em `%APPDATA%\QuotaDock\antigravity-cli-quotas.json`.
+
+Para desativar a integração, remova a tarefa e mova os dois arquivos de configuração e leitura para fora de `%APPDATA%\QuotaDock`.
+
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File .\antigravity-quota\register-antigravity-quota-task.ps1 -Action Unregister
    ```

@@ -26,7 +26,7 @@ pub fn client() -> Result<Client, String> {
         .connect_timeout(Duration::from_secs(5))
         .redirect(reqwest::redirect::Policy::none())
         .https_only(true)
-        .user_agent("QuotaDock/0.2.0")
+        .user_agent(concat!("QuotaDock/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|_| "Falha ao iniciar conexão segura".into())
 }

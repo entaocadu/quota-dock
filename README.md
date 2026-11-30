@@ -30,7 +30,7 @@ O OpenCode continua sendo o agente de programação. O QuotaDock cuida do acompa
 
 ## Comece por aqui
 
-1. Tenha o OpenCode configurado com as contas que deseja acompanhar. Para Google, use o [plugin Antigravity compatível](https://github.com/pieliesdie/opencode-antigravity-auth).
+1. Configure no OpenCode as contas que deseja acompanhar. Para Google, use o [plugin Antigravity compatível](https://github.com/pieliesdie/opencode-antigravity-auth). Se usar Antigravity CLI no T3 Code, siga o [guia do coletor](docs/CONFIGURATION.md#integração-opcional-antigravity-cli--t3).
 2. Baixe `QuotaDock-0.4.0-Setup.exe` na [release atual](https://github.com/entaocadu/quota-dock/releases/latest). O aplicativo requer Windows 10/11 x64 e Microsoft WebView2.
 3. Abra o QuotaDock pelo ícone da bandeja de apps do Windows. Ele inicia recolhido.
 4. Para uma sessão OpenAI com renovação independente, acesse **Ajustes → Adicionar conta OpenAI** e conecte a mesma conta usada no OpenCode. Repita para outras contas.
