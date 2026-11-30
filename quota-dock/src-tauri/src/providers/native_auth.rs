@@ -540,7 +540,6 @@ pub async fn begin_login(app: tauri::AppHandle, account_key: Option<String>) -> 
             match result {
                 Ok(()) => {
                     let _ = app.emit("openai-login-state", "Conectado");
-                    let _ = crate::refresh(&app, true).await;
                     let _ = crate::tray::show_flyout(&app, None);
                 }
                 Err(message) => {

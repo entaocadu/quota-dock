@@ -22,8 +22,16 @@ use tauri_plugin_autostart::ManagerExt;
 struct QuotaService {
     cache: tokio::sync::Mutex<Option<(Instant, Option<std::time::SystemTime>, Vec<QuotaSnapshot>)>>,
     gate: tokio::sync::Mutex<()>,
+    last_refresh: tokio::sync::Mutex<Option<Instant>>,
     poll_mins: AtomicU32,
 }
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+const TASK_NAME: &str = r"\QuotaDock-Antigravity-CLI-Quotas";
+const SNAPSHOT_WAIT_TIMEOUT: Duration = Duration::from_secs(105);
+const SNAPSHOT_POLL_INTERVAL: Duration = Duration::from_millis(500);
+
 fn cli_snapshot_mtime() -> Option<std::time::SystemTime> {
     std::fs::metadata(providers::antigravity::get_antigravity_cli_quotas_path())
         .ok()
@@ -34,65 +42,102 @@ fn db() -> Result<Connection, String> {
     init_db(&conn).map_err(|_| "Falha ao preparar banco local")?;
     Ok(conn)
 }
-async fn refresh(app: &tauri::AppHandle, force: bool) -> Result<Vec<QuotaSnapshot>, String> {
-    let state = app.state::<QuotaService>();
-    let _guard = state.gate.lock().await;
-    let current_mtime = cli_snapshot_mtime();
-    if !force {
-        if let Some((time, cached_mtime, data)) = &*state.cache.lock().await {
-            if time.elapsed() < Duration::from_secs(15) && *cached_mtime == current_mtime {
-                return Ok(data.clone());
+
+async fn trigger_antigravity_task() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        tokio::task::spawn_blocking(|| {
+            use std::os::windows::process::CommandExt;
+            let output = std::process::Command::new("schtasks.exe")
+                .args(["/run", "/tn", TASK_NAME])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("Falha ao executar schtasks.exe: {}", e))?;
+
+            if !output.status.success() {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                let err = if !stderr.trim().is_empty() {
+                    stderr.trim()
+                } else {
+                    stdout.trim()
+                };
+                return Err(format!("schtasks.exe falhou: {}", err));
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| format!("Falha na execução assíncrona do schtasks: {}", e))?
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Task agendado disponível apenas no Windows".into())
+    }
+}
+
+async fn wait_for_new_cli_snapshot(
+    initial_mtime: Option<std::time::SystemTime>,
+    timeout: Duration,
+) -> Result<Vec<QuotaSnapshot>, String> {
+    let start = Instant::now();
+    let cli_path = providers::antigravity::get_antigravity_cli_quotas_path();
+    loop {
+        tokio::time::sleep(SNAPSHOT_POLL_INTERVAL).await;
+        let current_mtime = cli_snapshot_mtime();
+        let changed = match (initial_mtime, current_mtime) {
+            (None, Some(_)) => true,
+            (Some(init), Some(curr)) => curr > init,
+            _ => false,
+        };
+        if changed {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            match providers::antigravity::read_antigravity_cli_quotas(
+                Some(&cli_path),
+                chrono::Utc::now(),
+            ) {
+                Ok(Some(snaps)) => return Ok(snaps),
+                Ok(None) => {}
+                Err(err) => {
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                    if let Ok(Some(snaps)) = providers::antigravity::read_antigravity_cli_quotas(
+                        Some(&cli_path),
+                        chrono::Utc::now(),
+                    ) {
+                        return Ok(snaps);
+                    }
+                    return Err(err);
+                }
+            }
+        }
+        if start.elapsed() >= timeout {
+            return Err(
+                "Tempo limite esgotado ao aguardar novo snapshot Antigravity (~105s)".into(),
+            );
+        }
+    }
+}
+
+async fn refresh_antigravity_manual() -> Result<Vec<QuotaSnapshot>, String> {
+    let initial_mtime = cli_snapshot_mtime();
+    let task_result = trigger_antigravity_task().await;
+    match task_result {
+        Ok(()) => wait_for_new_cli_snapshot(initial_mtime, SNAPSHOT_WAIT_TIMEOUT).await,
+        Err(task_err) => {
+            // Evita regressão para instalações sem coletor local: mantém integração anterior
+            let fallback = query_google_live().await;
+            match fallback {
+                Ok(snaps) if !snaps.is_empty() => Ok(snaps),
+                Ok(_) | Err(_) => fallback.map_err(|e| {
+                    format!(
+                        "Falha no coletor ({}) e na integração anterior: {}",
+                        task_err, e
+                    )
+                }),
             }
         }
     }
-    let cli_configured = current_mtime.is_some()
-        || providers::antigravity::get_antigravity_cli_quotas_path().exists();
-    let (google, openai) = tokio::join!(query_google_live(), query_openai_live());
-    let mut snapshots = google.unwrap_or_else(|e| {
-        vec![failure(
-            ProviderId::GoogleAntigravity,
-            if cli_configured {
-                OriginKind::AntigravityCliSnapshot
-            } else {
-                OriginKind::AntigravityPrivateOptIn
-            },
-            if e.contains("Formato") || e.contains("Versão") || e.contains("inválido") {
-                Availability::SourceChanged
-            } else {
-                Availability::UnknownError
-            },
-            &e,
-        )]
-    });
-    snapshots.extend(openai.unwrap_or_else(|e| {
-        vec![failure(
-            ProviderId::OpenaiCodex,
-            OriginKind::CodexLocalUsage,
-            if e.contains("Formato") || e.contains("corresponde") {
-                Availability::SourceChanged
-            } else if e.contains("não encontrado") {
-                Availability::NotConfigured
-            } else if e.contains("login inválido") || e.contains("Conecte") {
-                Availability::UnauthorizedScope
-            } else {
-                Availability::NetworkError
-            },
-            &e,
-        )]
-    }));
-    if let Some((_, _, previous)) = &*state.cache.lock().await {
-        snapshots = retain_previous_readings(snapshots, previous);
-    }
-    if let Ok(conn) = db() {
-        for s in &snapshots {
-            let _ = save_snapshot(&conn, s);
-        }
-        let _=conn.execute("DELETE FROM snapshots WHERE id NOT IN (SELECT id FROM snapshots ORDER BY id DESC LIMIT 2000)",[]);
-    }
-    *state.cache.lock().await = Some((Instant::now(), current_mtime, snapshots.clone()));
-    let _ = app.emit("quotas-updated", &snapshots);
-    Ok(snapshots)
 }
+
 fn retain_previous_readings(
     current: Vec<QuotaSnapshot>,
     previous: &[QuotaSnapshot],
@@ -145,13 +190,163 @@ fn retain_previous_readings(
     }
     result
 }
+
 #[tauri::command]
 async fn get_overview(app: tauri::AppHandle) -> Result<Vec<QuotaSnapshot>, String> {
-    refresh(&app, false).await
+    let state = app.state::<QuotaService>();
+    let current_mtime = cli_snapshot_mtime();
+
+    {
+        let cache_guard = state.cache.lock().await;
+        if let Some((_, cached_mtime, data)) = &*cache_guard {
+            if *cached_mtime == current_mtime {
+                return Ok(data.clone());
+            }
+        }
+    }
+
+    let mut snapshots = Vec::new();
+
+    // 1. Antigravity local source
+    let cli_path = providers::antigravity::get_antigravity_cli_quotas_path();
+    if cli_path.exists() {
+        if let Ok(Some(cli_snaps)) = providers::antigravity::read_antigravity_cli_quotas(
+            Some(&cli_path),
+            chrono::Utc::now(),
+        ) {
+            snapshots.extend(cli_snaps);
+        }
+    } else if let Ok(plugin_snaps) = providers::antigravity::read_local_antigravity_cache(None) {
+        snapshots.extend(plugin_snaps);
+    }
+
+    // 2. Outros provedores do banco local persistido
+    if let Ok(conn) = db() {
+        if let Ok(persisted) = storage::get_latest_cached_snapshots(&conn) {
+            for s in persisted {
+                if s.provider_id != ProviderId::GoogleAntigravity {
+                    snapshots.push(s);
+                }
+            }
+        }
+    } else {
+        let cache_guard = state.cache.lock().await;
+        if let Some((_, _, old_data)) = &*cache_guard {
+            for s in old_data {
+                if s.provider_id != ProviderId::GoogleAntigravity {
+                    snapshots.push(s.clone());
+                }
+            }
+        }
+    }
+
+    *state.cache.lock().await = Some((Instant::now(), current_mtime, snapshots.clone()));
+    Ok(snapshots)
 }
+
 #[tauri::command]
 async fn request_refresh(app: tauri::AppHandle) -> Result<Vec<QuotaSnapshot>, String> {
-    refresh(&app, true).await
+    let state = app.state::<QuotaService>();
+    let _guard = state.gate.lock().await;
+
+    // Proteção contra cliques concorrentes / disparos múltiplos rápidos
+    if let Some(last) = *state.last_refresh.lock().await {
+        if last.elapsed() < Duration::from_secs(3) {
+            if let Some((_, _, data)) = &*state.cache.lock().await {
+                return Ok(data.clone());
+            }
+        }
+    }
+
+    let current_mtime = cli_snapshot_mtime();
+    let cli_configured = current_mtime.is_some()
+        || providers::antigravity::get_antigravity_cli_quotas_path().exists();
+
+    // Dispara atualização sob demanda do Antigravity e OpenAI em paralelo
+    let (google_res, openai_res) =
+        tokio::join!(refresh_antigravity_manual(), query_openai_live());
+
+    let mut google_error = None;
+    let mut snapshots = match google_res {
+        Ok(snaps) => snaps,
+        Err(e) => {
+            google_error = Some(e.clone());
+            vec![failure(
+                ProviderId::GoogleAntigravity,
+                if cli_configured {
+                    OriginKind::AntigravityCliSnapshot
+                } else {
+                    OriginKind::AntigravityPrivateOptIn
+                },
+                if e.contains("Formato") || e.contains("Versão") || e.contains("inválido") {
+                    Availability::SourceChanged
+                } else {
+                    Availability::UnknownError
+                },
+                &e,
+            )]
+        }
+    };
+
+    let mut openai_error = None;
+    let openai_snaps = match openai_res {
+        Ok(snaps) => snaps,
+        Err(e) => {
+            openai_error = Some(e.clone());
+            vec![failure(
+                ProviderId::OpenaiCodex,
+                OriginKind::CodexLocalUsage,
+                if e.contains("Formato") || e.contains("corresponde") {
+                    Availability::SourceChanged
+                } else if e.contains("não encontrado") {
+                    Availability::NotConfigured
+                } else if e.contains("login inválido") || e.contains("Conecte") {
+                    Availability::UnauthorizedScope
+                } else {
+                    Availability::NetworkError
+                },
+                &e,
+            )]
+        }
+    };
+    snapshots.extend(openai_snaps);
+
+    if let Some((_, _, previous)) = &*state.cache.lock().await {
+        snapshots = retain_previous_readings(snapshots, previous);
+    }
+
+    if let Ok(conn) = db() {
+        for s in &snapshots {
+            let _ = save_snapshot(&conn, s);
+        }
+        let _ = conn.execute(
+            "DELETE FROM snapshots WHERE id NOT IN (SELECT id FROM snapshots ORDER BY id DESC LIMIT 2000)",
+            [],
+        );
+    }
+
+    let updated_mtime = cli_snapshot_mtime();
+    *state.cache.lock().await = Some((Instant::now(), updated_mtime, snapshots.clone()));
+    *state.last_refresh.lock().await = Some(Instant::now());
+    let _ = app.emit("quotas-updated", &snapshots);
+
+    // Se a coleta sob demanda do Antigravity falhou, reporta o erro preservando os dados anteriores
+    if let Some(err) = google_error {
+        return Err(err);
+    }
+    if let Some(err) = openai_error {
+        if snapshots
+            .iter()
+            .all(|s| s.provider_id != ProviderId::OpenaiCodex || s.status != Availability::Ok)
+            && !snapshots
+                .iter()
+                .any(|s| s.provider_id == ProviderId::OpenaiCodex && !s.windows.is_empty())
+        {
+            return Err(err);
+        }
+    }
+
+    Ok(snapshots)
 }
 #[tauri::command]
 fn get_settings() -> Result<PublicSettings, String> {
@@ -318,23 +513,6 @@ pub fn run() {
             } else if let Some(window) = app.get_webview_window("main") {
                 tray::start_minimized(&window)?;
             }
-            let handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                let _ = refresh(&handle, false).await;
-                let mut last = Instant::now();
-                loop {
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                    let mins = handle
-                        .state::<QuotaService>()
-                        .poll_mins
-                        .load(Ordering::Relaxed)
-                        .clamp(1, 10);
-                    if last.elapsed() >= Duration::from_secs(u64::from(mins) * 60) {
-                        let _ = refresh(&handle, false).await;
-                        last = Instant::now();
-                    }
-                }
-            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -411,5 +589,13 @@ mod tests {
         // Second consecutive identical failure does not duplicate the warning.
         let retained_again = retain_previous_readings(vec![err], &retained);
         assert_eq!(retained_again[0].warnings.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn wait_for_new_cli_snapshot_times_out_when_no_update_occurs() {
+        let initial_mtime = cli_snapshot_mtime();
+        let result = wait_for_new_cli_snapshot(initial_mtime, Duration::from_millis(50)).await;
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("Tempo limite esgotado"));
     }
 }

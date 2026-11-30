@@ -131,7 +131,7 @@ export const SettingsView: React.FC<{
           />
 
           <section className="settings-group" aria-label="Comportamento da janela">
-            <span className="settings-group-title">Janela e coleta</span>
+            <span className="settings-group-title">Comportamento da janela</span>
 
             <label className="setting-row">
               <span className="setting-row-text">
@@ -178,25 +178,6 @@ export const SettingsView: React.FC<{
                   void update({ startWithWindows: e.target.checked })
                 }
               />
-            </label>
-
-            <label className="setting-row">
-              <span className="setting-row-text">
-                Intervalo de atualização do painel
-                <small>O painel também é atualizado ao abrir.</small>
-              </span>
-              <select
-                disabled={saving}
-                value={settings.pollIntervalMins}
-                onChange={(e) =>
-                  void update({ pollIntervalMins: Number(e.target.value) })
-                }
-              >
-                <option value={1}>1 min</option>
-                <option value={2}>2 min</option>
-                <option value={5}>5 min</option>
-                <option value={10}>10 min</option>
-              </select>
             </label>
           </section>
 
