@@ -5,7 +5,13 @@ import { Header } from "../components/Header";
 import { QuotaCard, isSnapshotStale } from "../components/QuotaCard";
 import { SettingsView } from "../components/SettingsView";
 import { FlyoutMotion } from "./flyoutMotion";
-import type { QuotaSnapshot } from "../contracts";
+import {
+  DEFAULT_THEME_ID,
+  normalizeThemeId,
+  type PublicSettings,
+  type QuotaSnapshot,
+  type ThemeId,
+} from "../contracts";
 
 // Chrome height: 40px header + 26px footer + 2px top/bottom window border.
 const FLYOUT_CHROME_HEIGHT = 68;
@@ -70,6 +76,7 @@ function formatCollectionTime(snapshots: QuotaSnapshot[]): string | null {
 
 export const App: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [theme, setTheme] = useState<ThemeId>(DEFAULT_THEME_ID);
   const [snapshots, setSnapshots] = useState<QuotaSnapshot[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -77,6 +84,22 @@ export const App: React.FC = () => {
   const panel = useRef<HTMLDivElement>(null);
   const motion = useRef<FlyoutMotion | null>(null);
   const content = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    void invoke<PublicSettings>("get_settings")
+      .then((s) => {
+        if (active) setTheme(normalizeThemeId(s.theme));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
 
   useEffect(() => {
     const element = content.current;
@@ -205,7 +228,12 @@ export const App: React.FC = () => {
           : { label: "Sem contas", tone: "busy" };
 
   return (
-    <div ref={panel} className="window-container" data-motion="hidden">
+    <div
+      ref={panel}
+      className="window-container"
+      data-motion="hidden"
+      data-theme={theme}
+    >
       <Header
         refreshing={refreshing}
         onRefresh={() => void loadOverview(true)}
@@ -216,7 +244,7 @@ export const App: React.FC = () => {
       <main className="content-body" aria-busy={refreshing}>
         <div ref={content} className="content-inner">
           {settingsOpen ? (
-            <SettingsView />
+            <SettingsView activeTheme={theme} onThemeChange={setTheme} />
           ) : (
             <>
               {error && (

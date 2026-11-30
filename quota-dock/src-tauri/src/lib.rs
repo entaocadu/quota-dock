@@ -168,6 +168,13 @@ fn update_settings(
     {
         return Err("Intervalo inválido".into());
     }
+    if patch
+        .theme
+        .as_deref()
+        .is_some_and(|t| !is_valid_theme_id(t))
+    {
+        return Err("Tema inválido".into());
+    }
     let conn = db()?;
     let mut s = load_settings(&conn).map_err(|_| "Falha ao ler ajustes")?;
     if let Some(start) = patch.start_with_windows {
@@ -184,6 +191,9 @@ fn update_settings(
             return Err("Intervalo inválido".into());
         }
         s.poll_interval_mins = interval;
+    }
+    if let Some(theme) = patch.theme {
+        s.theme = theme;
     }
     let previous = s.clone();
     if let Some(pinned) = patch.pinned {

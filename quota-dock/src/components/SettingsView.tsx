@@ -1,10 +1,22 @@
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { PublicSettings, SafeSettingsPatch } from "../contracts";
+import {
+  THEME_OPTIONS,
+  normalizeThemeId,
+  type PublicSettings,
+  type SafeSettingsPatch,
+  type ThemeId,
+} from "../contracts";
 
-export const SettingsView: React.FC = () => {
-  const [settings, setSettings] = useState<PublicSettings | null>(null);
+export const SettingsView: React.FC<{
+  activeTheme?: ThemeId;
+  onThemeChange?: (theme: ThemeId) => void;
+  initialSettings?: PublicSettings | null;
+}> = ({ activeTheme, onThemeChange, initialSettings = null }) => {
+  const [settings, setSettings] = useState<PublicSettings | null>(
+    initialSettings,
+  );
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [connections, setConnections] = useState<
@@ -14,8 +26,12 @@ export const SettingsView: React.FC = () => {
   const [loginMessage, setLoginMessage] = useState<string | null>(null);
 
   useEffect(() => {
+    if (initialSettings) return;
     void invoke<PublicSettings>("get_settings")
-      .then(setSettings)
+      .then((loaded) => {
+        setSettings(loaded);
+        onThemeChange?.(normalizeThemeId(loaded.theme));
+      })
       .catch(() => setError("Não foi possível carregar os ajustes."));
     void invoke<typeof connections>("openai_connections")
       .then(setConnections)
@@ -50,7 +66,9 @@ export const SettingsView: React.FC = () => {
   const update = async (patch: SafeSettingsPatch) => {
     setSaving(true);
     try {
-      setSettings(await invoke<PublicSettings>("update_settings", { patch }));
+      const updated = await invoke<PublicSettings>("update_settings", { patch });
+      setSettings(updated);
+      onThemeChange?.(normalizeThemeId(updated.theme));
       setError(null);
     } catch {
       setError("Não foi possível salvar. Tente novamente.");
@@ -58,6 +76,8 @@ export const SettingsView: React.FC = () => {
       setSaving(false);
     }
   };
+
+  const selectedTheme = normalizeThemeId(settings?.theme ?? activeTheme);
 
   return (
     <div className="settings-view">
@@ -73,6 +93,44 @@ export const SettingsView: React.FC = () => {
 
       {settings && (
         <>
+          <section className="settings-group" aria-label="Aparência">
+            <span className="settings-group-title">Aparência</span>
+            <div className="theme-grid" role="radiogroup" aria-label="Tema do painel">
+              {THEME_OPTIONS.map((option) => {
+                const checked = selectedTheme === option.id;
+                return (
+                  <label
+                    key={option.id}
+                    className={"theme-option" + (checked ? " selected" : "")}
+                  >
+                    <input
+                      type="radio"
+                      name="theme"
+                      className="theme-radio"
+                      value={option.id}
+                      checked={checked}
+                      disabled={saving}
+                      onChange={() => void update({ theme: option.id })}
+                    />
+                    <span className="theme-option-header">
+                      <span className="theme-option-name">{option.name}</span>
+                      <span className="theme-swatches" aria-hidden="true">
+                        {option.swatches.map((color, idx) => (
+                          <span
+                            key={idx}
+                            className="theme-swatch"
+                            style={{ backgroundColor: color }}
+                          />
+                        ))}
+                      </span>
+                    </span>
+                    <span className="theme-option-desc">{option.description}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </section>
+
           <section className="settings-group" aria-label="Comportamento da janela">
             <span className="settings-group-title">Janela e coleta</span>
 

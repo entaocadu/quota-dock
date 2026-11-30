@@ -177,6 +177,15 @@ mod tests {
         assert_eq!(loaded.theme, "light");
         assert!(loaded.start_with_windows);
 
+        for theme_id in crate::contracts::VALID_THEME_IDS {
+            assert!(crate::contracts::is_valid_theme_id(theme_id));
+            settings.theme = theme_id.to_string();
+            save_settings(&conn, &settings).unwrap();
+            assert_eq!(load_settings(&conn).unwrap().theme, theme_id);
+        }
+        assert!(!crate::contracts::is_valid_theme_id("unknown-legacy-theme"));
+        assert!(!crate::contracts::is_valid_theme_id(""));
+
         // 3. Clear history
         clear_history(&conn).unwrap();
         let empty_history = get_history(&conn, 10).unwrap();

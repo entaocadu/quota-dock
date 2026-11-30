@@ -2,7 +2,8 @@ import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QuotaCard, formatWindowLabel } from "../components/QuotaCard";
 import { Header } from "../components/Header";
-import type { QuotaSnapshot } from "../contracts";
+import { SettingsView } from "../components/SettingsView";
+import type { PublicSettings, QuotaSnapshot } from "../contracts";
 
 const snapshot: QuotaSnapshot = {
   schemaVersion: 1,
@@ -260,5 +261,33 @@ describe("QuotaCard truthful presentation", () => {
     );
     expect(html).toContain("QuotaDock");
     expect(html).not.toContain("OpenCode");
+  });
+
+  it("renders Aparência in SettingsView with 4 radio theme options and falls back unknown legacy themes to Carbono Azul", () => {
+    const mockSettings: PublicSettings = {
+      startWithWindows: true,
+      theme: "legacy-unknown-theme",
+      googleLiveOptIn: true,
+      pollIntervalMins: 1,
+      notificationsEnabled: false,
+      notifyThreshold25: false,
+      notifyThreshold10: false,
+      notifyThreshold0: false,
+      pinned: false,
+      showInTaskbar: false,
+    };
+    const html = renderToStaticMarkup(
+      <SettingsView initialSettings={mockSettings} />,
+    );
+    expect(html).toContain("Aparência");
+    expect(html).toContain("Carbono Azul");
+    expect(html).toContain("Íris");
+    expect(html).toContain("Brasa");
+    expect(html).toContain("Porcelana");
+    expect(html).toContain('type="radio"');
+    expect(html).toContain('checked="" value="carbon-dark"');
+    expect(html).toContain('value="iris"');
+    expect(html).toContain('value="ember"');
+    expect(html).toContain('value="light"');
   });
 });

@@ -101,6 +101,56 @@ export interface SanitizedDiagnostics {
   codexCliDetected: boolean;
 }
 
+export type ThemeId = "carbon-dark" | "iris" | "ember" | "light";
+
+export const DEFAULT_THEME_ID: ThemeId = "carbon-dark";
+
+export interface ThemeOption {
+  id: ThemeId;
+  name: string;
+  description: string;
+  swatches: readonly [string, string, string];
+}
+
+export const THEME_OPTIONS: readonly ThemeOption[] = [
+  {
+    id: "carbon-dark",
+    name: "Carbono Azul",
+    description: "Grafite neutro e azul clássico",
+    swatches: ["#111317", "#0a84ff", "#68b1ff"],
+  },
+  {
+    id: "iris",
+    name: "Íris",
+    description: "Violeta profundo e lavanda",
+    swatches: ["#13101e", "#8b6eff", "#c7b6ff"],
+  },
+  {
+    id: "ember",
+    name: "Brasa",
+    description: "Carvão quente e cobre",
+    swatches: ["#161210", "#d97343", "#f0aa84"],
+  },
+  {
+    id: "light",
+    name: "Porcelana",
+    description: "Marfim claro e framboesa",
+    swatches: ["#f8f4ee", "#b83363", "#9b2350"],
+  },
+] as const;
+
+export function normalizeThemeId(value: string | null | undefined): ThemeId {
+  if (
+    value === "carbon-dark" ||
+    value === "iris" ||
+    value === "ember" ||
+    value === "light"
+  ) {
+    return value;
+  }
+  return DEFAULT_THEME_ID;
+}
+
 export interface PublicSettings {
   startWithWindows: boolean;
   theme: string;
@@ -116,7 +166,7 @@ export interface PublicSettings {
 
 export interface SafeSettingsPatch {
   startWithWindows?: boolean;
-  theme?: string;
+  theme?: ThemeId | string;
   googleLiveOptIn?: boolean;
   pollIntervalMins?: number;
   notificationsEnabled?: boolean;

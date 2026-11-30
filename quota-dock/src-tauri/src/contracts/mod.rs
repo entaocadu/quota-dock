@@ -133,6 +133,12 @@ pub struct SanitizedDiagnostics {
     pub codex_cli_detected: bool,
 }
 
+pub const VALID_THEME_IDS: [&str; 4] = ["carbon-dark", "iris", "ember", "light"];
+
+pub fn is_valid_theme_id(theme: &str) -> bool {
+    VALID_THEME_IDS.contains(&theme)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(default)]
