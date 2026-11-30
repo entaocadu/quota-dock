@@ -20,9 +20,14 @@ use tauri_plugin_autostart::ManagerExt;
 
 #[derive(Default)]
 struct QuotaService {
-    cache: tokio::sync::Mutex<Option<(Instant, Vec<QuotaSnapshot>)>>,
+    cache: tokio::sync::Mutex<Option<(Instant, Option<std::time::SystemTime>, Vec<QuotaSnapshot>)>>,
     gate: tokio::sync::Mutex<()>,
     poll_mins: AtomicU32,
+}
+fn cli_snapshot_mtime() -> Option<std::time::SystemTime> {
+    std::fs::metadata(providers::antigravity::get_antigravity_cli_quotas_path())
+        .ok()
+        .and_then(|m| m.modified().ok())
 }
 fn db() -> Result<Connection, String> {
     let conn = Connection::open(get_app_db_path()).map_err(|_| "Falha ao abrir banco local")?;
@@ -32,19 +37,30 @@ fn db() -> Result<Connection, String> {
 async fn refresh(app: &tauri::AppHandle, force: bool) -> Result<Vec<QuotaSnapshot>, String> {
     let state = app.state::<QuotaService>();
     let _guard = state.gate.lock().await;
+    let current_mtime = cli_snapshot_mtime();
     if !force {
-        if let Some((time, data)) = &*state.cache.lock().await {
-            if time.elapsed() < Duration::from_secs(15) {
+        if let Some((time, cached_mtime, data)) = &*state.cache.lock().await {
+            if time.elapsed() < Duration::from_secs(15) && *cached_mtime == current_mtime {
                 return Ok(data.clone());
             }
         }
     }
+    let cli_configured = current_mtime.is_some()
+        || providers::antigravity::get_antigravity_cli_quotas_path().exists();
     let (google, openai) = tokio::join!(query_google_live(), query_openai_live());
     let mut snapshots = google.unwrap_or_else(|e| {
         vec![failure(
             ProviderId::GoogleAntigravity,
-            OriginKind::AntigravityPrivateOptIn,
-            Availability::UnknownError,
+            if cli_configured {
+                OriginKind::AntigravityCliSnapshot
+            } else {
+                OriginKind::AntigravityPrivateOptIn
+            },
+            if e.contains("Formato") || e.contains("Versão") || e.contains("inválido") {
+                Availability::SourceChanged
+            } else {
+                Availability::UnknownError
+            },
             &e,
         )]
     });
@@ -64,7 +80,7 @@ async fn refresh(app: &tauri::AppHandle, force: bool) -> Result<Vec<QuotaSnapsho
             &e,
         )]
     }));
-    if let Some((_, previous)) = &*state.cache.lock().await {
+    if let Some((_, _, previous)) = &*state.cache.lock().await {
         snapshots = retain_previous_readings(snapshots, previous);
     }
     if let Ok(conn) = db() {
@@ -73,7 +89,7 @@ async fn refresh(app: &tauri::AppHandle, force: bool) -> Result<Vec<QuotaSnapsho
         }
         let _=conn.execute("DELETE FROM snapshots WHERE id NOT IN (SELECT id FROM snapshots ORDER BY id DESC LIMIT 2000)",[]);
     }
-    *state.cache.lock().await = Some((Instant::now(), snapshots.clone()));
+    *state.cache.lock().await = Some((Instant::now(), cli_snapshot_mtime(), snapshots.clone()));
     let _ = app.emit("quotas-updated", &snapshots);
     Ok(snapshots)
 }
@@ -85,7 +101,10 @@ fn retain_previous_readings(
     for s in current {
         let failed = matches!(
             s.status,
-            Availability::NetworkError | Availability::UnknownError | Availability::Stale
+            Availability::NetworkError
+                | Availability::UnknownError
+                | Availability::SourceChanged
+                | Availability::Stale
         );
         let matches = previous.iter().filter(|old| {
             old.provider_id == s.provider_id
@@ -107,9 +126,12 @@ fn retain_previous_readings(
                     let mut cached = old.clone();
                     cached.status = Availability::Stale;
                     cached.attempted_at = s.attempted_at.clone();
+                    cached.raw_error_code = s.raw_error_code.clone().or(old.raw_error_code.clone());
                     cached.warnings = s.warnings.clone();
                     if let Some(note) = &s.note {
-                        cached.warnings.push(note.clone());
+                        if !cached.warnings.contains(note) && cached.note.as_ref() != Some(note) {
+                            cached.warnings.push(note.clone());
+                        }
                     }
                     result.push(cached);
                     preserved = true;
@@ -322,4 +344,61 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("Falha ao iniciar QuotaDock");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retains_previous_cli_profiles_on_transient_source_failure_without_repeating_notes() {
+        let previous = providers::antigravity::parse_antigravity_cli_quotas(
+            r#"{
+                "version": 1,
+                "accounts": [
+                    {
+                        "id": "antigravity_atg_1",
+                        "label": "ATG 1",
+                        "observed_at": "2026-11-30T12:30:00Z",
+                        "state": "ok",
+                        "windows": [
+                            { "group": "Gemini", "window": "5h", "remaining_fraction": 0.81, "reset_at": "2026-11-30T15:00:00Z" }
+                        ]
+                    },
+                    {
+                        "id": "antigravity_atg_2",
+                        "label": "ATG 2",
+                        "observed_at": "2026-11-30T12:30:00Z",
+                        "state": "ok",
+                        "windows": [
+                            { "group": "Claude/GPT", "window": "5h", "remaining_fraction": 0.52, "reset_at": "2026-11-30T15:00:00Z" }
+                        ]
+                    }
+                ]
+            }"#,
+            chrono::DateTime::parse_from_rfc3339("2026-11-30T12:31:00Z")
+                .unwrap()
+                .with_timezone(&chrono::Utc),
+        )
+        .unwrap();
+
+        let err = failure(
+            ProviderId::GoogleAntigravity,
+            OriginKind::AntigravityCliSnapshot,
+            Availability::SourceChanged,
+            "Formato do snapshot Antigravity inválido",
+        );
+
+        let retained = retain_previous_readings(vec![err.clone()], &previous);
+        assert_eq!(retained.len(), 2);
+        assert_eq!(retained[0].account_label, "ATG 1");
+        assert_eq!(retained[0].status, Availability::Stale);
+        assert_eq!(retained[1].account_label, "ATG 2");
+        assert_eq!(retained[1].status, Availability::Stale);
+        assert_eq!(retained[0].warnings.len(), 1);
+
+        // Second consecutive identical failure does not duplicate the warning.
+        let retained_again = retain_previous_readings(vec![err], &retained);
+        assert_eq!(retained_again[0].warnings.len(), 1);
+    }
 }

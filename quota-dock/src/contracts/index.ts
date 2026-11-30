@@ -10,6 +10,7 @@ export type OriginKind =
   | "openai_undocumented_opt_in"
   | "antigravity_plugin_cache"
   | "antigravity_private_opt_in"
+  | "antigravity_cli_snapshot"
   | "opencode_stats";
 
 export type Availability =

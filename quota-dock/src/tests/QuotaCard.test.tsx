@@ -55,4 +55,156 @@ describe("QuotaCard truthful presentation", () => {
     expect(html).not.toContain("quota-progress-fill");
     expect(html).toContain("Sem leitura");
   });
+
+  it("renders all reported Antigravity CLI windows and visible reset times without family aggregation", () => {
+    const cliSnapshot: QuotaSnapshot = {
+      schemaVersion: 1,
+      providerId: "google-antigravity",
+      origin: "antigravity_cli_snapshot",
+      accountKey: "antigravity_atg_3",
+      accountLabel: "ATG 3",
+      status: "ok",
+      observedAt: "2099-11-30T12:30:00Z",
+      attemptedAt: "2099-11-30T12:31:00Z",
+      expiresAt: "2099-11-30T12:42:00Z",
+      windows: [
+        {
+          id: "0:Gemini:5h",
+          label: "Gemini · 5h",
+          usedPercent: 19,
+          remainingPercent: 81,
+          windowSeconds: 18000,
+          resetAt: "2099-11-30T13:00:00Z",
+          allowed: true,
+          scope: "Gemini",
+        },
+        {
+          id: "1:Gemini:7d",
+          label: "Gemini · 7d",
+          usedPercent: 6,
+          remainingPercent: 94,
+          windowSeconds: 604800,
+          resetAt: "2099-12-05T12:00:00Z",
+          allowed: true,
+          scope: "Gemini",
+        },
+        {
+          id: "2:Claude/GPT:5h",
+          label: "Claude/GPT · 5h",
+          usedPercent: 100,
+          remainingPercent: 0,
+          windowSeconds: 18000,
+          resetAt: "2099-11-30T14:00:00Z",
+          allowed: false,
+          scope: "Claude/GPT",
+        },
+        {
+          id: "3:Claude/GPT:weekly",
+          label: "Claude/GPT · weekly",
+          usedPercent: 38,
+          remainingPercent: 62,
+          windowSeconds: 604800,
+          resetAt: "2099-12-06T00:00:00Z",
+          allowed: true,
+          scope: "Claude/GPT",
+        },
+      ],
+      models: [],
+      warnings: [],
+    };
+
+    const html = renderToStaticMarkup(<QuotaCard snapshot={cliSnapshot} />);
+    expect(html).toContain("ATG 3");
+    expect(html).toContain("Ao vivo");
+    expect(html).toContain("Antigravity · snapshot local");
+    expect(html).toContain("Gemini · 5h");
+    expect(html).toContain("Gemini · 7d");
+    expect(html).toContain("Claude/GPT · 5h");
+    expect(html).toContain("Claude/GPT · weekly");
+    expect(html).toContain("81%");
+    expect(html).toContain("94%");
+    expect(html).toContain("0%");
+    expect(html).toContain("62%");
+    expect(html).toContain('class="reset-time"');
+    expect(html).toContain("Renova ");
+    expect(html).not.toContain("Resumo: menor saldo informado por família.");
+  });
+
+  it("marks expired windows and collector failures as previous readings without repeating messages", () => {
+    const expiredHtml = renderToStaticMarkup(
+      <QuotaCard
+        snapshot={{
+          ...snapshot,
+          origin: "antigravity_cli_snapshot",
+          accountLabel: "ATG 1",
+          status: "ok",
+          expiresAt: "2020-01-01T00:12:00Z",
+          models: [],
+          windows: [
+            {
+              id: "0:Gemini:5h",
+              label: "Gemini · 5h",
+              usedPercent: 100,
+              remainingPercent: 0,
+              windowSeconds: 18000,
+              resetAt: "2020-01-01T00:05:00Z",
+              allowed: false,
+              scope: "Gemini",
+            },
+          ],
+        }}
+      />,
+    );
+    expect(expiredHtml).toContain("Leitura anterior");
+    expect(expiredHtml).toContain("· expirada");
+    expect(expiredHtml).toContain("0%");
+    expect(expiredHtml).not.toContain("100%");
+
+    const authPreservedHtml = renderToStaticMarkup(
+      <QuotaCard
+        snapshot={{
+          ...snapshot,
+          origin: "antigravity_cli_snapshot",
+          accountLabel: "ATG 2",
+          status: "unauthorized_scope",
+          rawErrorCode: "auth_required",
+          note: "Reconexão necessária neste perfil; exibindo última leitura.",
+          models: [],
+          windows: [
+            {
+              id: "0:Claude/GPT:5h",
+              label: "Claude/GPT · 5h",
+              usedPercent: 50,
+              remainingPercent: 50,
+              windowSeconds: 18000,
+              resetAt: "2099-11-30T15:00:00Z",
+              allowed: true,
+              scope: "Claude/GPT",
+            },
+          ],
+        }}
+      />,
+    );
+    expect(authPreservedHtml).toContain("Autenticação · Leitura anterior");
+    expect(authPreservedHtml).toContain("saldo anterior");
+
+    const message = "Reconexão necessária para ATG 4 no Antigravity.";
+    const emptyAuthHtml = renderToStaticMarkup(
+      <QuotaCard
+        snapshot={{
+          ...snapshot,
+          origin: "antigravity_cli_snapshot",
+          accountLabel: "ATG 4",
+          status: "unauthorized_scope",
+          rawErrorCode: "auth_required",
+          note: message,
+          warnings: [message],
+          models: [],
+          windows: [],
+        }}
+      />,
+    );
+    expect(emptyAuthHtml).toContain("Autenticação");
+    expect(emptyAuthHtml.split(message).length - 1).toBe(1);
+  });
 });
