@@ -10,7 +10,7 @@ param(
     [int]$PrintTimeoutSeconds = 10,
     [ValidateRange(2, 180)]
     [int]$TimeoutSeconds = 20,
-    [ValidateRange(1, 16)]
+    [ValidateRange(1, 4)]
     [int]$MaxConcurrency = 4,
     [switch]$Quiet
 )
@@ -95,6 +95,7 @@ function ConvertTo-AccountListFromRaw {
     }
 
     $result = New-Object System.Collections.Generic.List[object]
+    $seenIds = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
 
     foreach ($item in $items) {
         if ($null -eq $item) { continue }
@@ -112,6 +113,7 @@ function ConvertTo-AccountListFromRaw {
 
         if ([string]::IsNullOrWhiteSpace($id)) { continue }
         $id = $id.Trim()
+        if (-not $seenIds.Add($id)) { continue }
 
         if ([string]::IsNullOrWhiteSpace($label)) {
             $label = $id
@@ -338,6 +340,8 @@ function Remove-TempProfileRootSafely {
         ($root.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
         throw "Unexpected temporary profile directory: $TempRoot"
     }
+    $junctionPath = Join-Path $root.FullName '.gemini\antigravity-cli'
+    Remove-JunctionSafely -JunctionPath $junctionPath
     [System.IO.Directory]::Delete($root.FullName, $true)
 }
 
@@ -473,24 +477,20 @@ function ConvertTo-AgyUsageResult {
 function Invoke-AgyUsageBatch {
     param(
         [Parameter(Mandatory = $true)][string]$AgyExecutable,
-        [Parameter(Mandatory = $true)][object[]]$DistinctProfiles,
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][object[]]$DistinctProfiles,
         [Parameter(Mandatory = $true)][int]$PrintTimeoutSecs,
         [Parameter(Mandatory = $true)][int]$ProcessTimeoutSecs,
         [int]$MaxConcurrency = 4
     )
 
-    $results = New-Object System.Collections.Hashtable ([System.StringComparer]::OrdinalIgnoreCase)
+    $results = New-Object System.Collections.Hashtable ([System.StringComparer]::Ordinal)
     if ($null -eq $DistinctProfiles -or $DistinctProfiles.Count -eq 0) {
         return $results
     }
 
-    if ($MaxConcurrency -lt 1) {
-        $MaxConcurrency = 1
-    }
-
     $pendingQueue = New-Object System.Collections.Generic.Queue[object]
 
-    # Pre-check all profiles synchronously (0ms) without creating temp directories or processes
+    # Check only for the presence of each profile and its session file.
     foreach ($dp in $DistinctProfiles) {
         $profileDir = [string]$dp.ProfileAcpDir
         $key = [string]$dp.Key
@@ -506,8 +506,9 @@ function Invoke-AgyUsageBatch {
             continue
         }
 
-        $tokenInfo = New-Object System.IO.FileInfo ($tokenPath)
-        if ($tokenInfo.Length -le 0) {
+        try { $hasSession = ([System.IO.FileInfo]::new($tokenPath)).Length -gt 0 }
+        catch { $hasSession = $false }
+        if (-not $hasSession) {
             $results[$key] = @{ state = 'auth_required'; windows = @() }
             continue
         }
@@ -536,13 +537,12 @@ function Invoke-AgyUsageBatch {
 
                 $worker = [ordered]@{
                     Key          = $itemKey
-                    ProfileDir   = $itemDir
                     TempRoot     = $tempRoot
-                    JunctionPath = $junctionPath
                     Process      = $null
                     StdoutTask   = $null
                     StderrTask   = $null
                     Stopwatch    = $null
+                    ExitedAtMs   = $null
                 }
 
                 try {
@@ -570,22 +570,17 @@ function Invoke-AgyUsageBatch {
                     $psi.EnvironmentVariables['BROWSER'] = 'false'
 
                     $proc = [System.Diagnostics.Process]::Start($psi)
-                    if ($null -eq $proc) {
-                        Remove-JunctionSafely -JunctionPath $junctionPath
-                        Remove-TempProfileRootSafely -TempRoot $tempRoot
-                        $results[$itemKey] = @{ state = 'unavailable'; windows = @() }
-                        continue
-                    }
+                    if ($null -eq $proc) { throw 'Antigravity CLI did not start' }
+                    $worker.Process = $proc
+                    $worker.Stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 
                     try {
                         $proc.StandardInput.Close()
                     }
                     catch {}
 
-                    $worker.Process = $proc
                     $worker.StdoutTask = $proc.StandardOutput.ReadToEndAsync()
                     $worker.StderrTask = $proc.StandardError.ReadToEndAsync()
-                    $worker.Stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 
                     $activeWorkers.Add($worker)
                 }
@@ -594,7 +589,6 @@ function Invoke-AgyUsageBatch {
                         Stop-ProcessTree -Process $worker.Process
                         try { $worker.Process.Dispose() } catch {}
                     }
-                    try { Remove-JunctionSafely -JunctionPath $junctionPath } catch {}
                     try { Remove-TempProfileRootSafely -TempRoot $tempRoot } catch {}
                     $results[$itemKey] = @{ state = 'unavailable'; windows = @() }
                 }
@@ -608,43 +602,41 @@ function Invoke-AgyUsageBatch {
 
             foreach ($w in $activeWorkers) {
                 $proc = $w.Process
-                $sw = $w.Stopwatch
-                $timedOut = ($sw.ElapsedMilliseconds -ge $timeoutMs)
-                $hasExited = $false
-                try {
-                    $hasExited = $proc.HasExited
-                }
-                catch {
-                    $hasExited = $true
+                $elapsed = $w.Stopwatch.ElapsedMilliseconds
+                try { $hasExited = $proc.HasExited }
+                catch { $hasExited = $true }
+                if ($hasExited -and $null -eq $w.ExitedAtMs) {
+                    $w.ExitedAtMs = $elapsed
                 }
 
-                if ($timedOut -and -not $hasExited) {
-                    Stop-ProcessTree -Process $proc
-                    $results[$w.Key] = @{ state = 'unavailable'; windows = @() }
-                    try { $proc.Dispose() } catch {}
-                    try { Remove-JunctionSafely -JunctionPath $w.JunctionPath } catch {}
-                    try { Remove-TempProfileRootSafely -TempRoot $w.TempRoot } catch {}
+                $pipeDeadlineExpired = $hasExited -and ($elapsed - $w.ExitedAtMs -ge 3000)
+                $readsDone = $hasExited -and $w.StdoutTask.IsCompleted -and $w.StderrTask.IsCompleted
+                $processDeadlineExpired = -not $hasExited -and $elapsed -ge $timeoutMs
+                if (-not ($pipeDeadlineExpired -or $readsDone -or $processDeadlineExpired)) {
+                    $stillActive.Add($w)
+                    continue
                 }
-                elseif ($hasExited) {
-                    $reads = [System.Threading.Tasks.Task[]]@($w.StdoutTask, $w.StderrTask)
-                    $readOk = [System.Threading.Tasks.Task]::WaitAll($reads, 3000)
-                    if ($readOk) {
+
+                $collection = @{ state = 'unavailable'; windows = @() }
+                try {
+                    if ($processDeadlineExpired) {
+                        Stop-ProcessTree -Process $proc
+                    }
+                    elseif ($readsDone) {
                         $stdout = $w.StdoutTask.GetAwaiter().GetResult()
                         $stderr = $w.StderrTask.GetAwaiter().GetResult()
-                        $exitCode = $proc.ExitCode
-                        $results[$w.Key] = ConvertTo-AgyUsageResult -Stdout $stdout -Stderr $stderr -ExitCode $exitCode
+                        $collection = ConvertTo-AgyUsageResult -Stdout $stdout -Stderr $stderr -ExitCode $proc.ExitCode
+                        if ($collection.state -eq 'ok') {
+                            $collection.observed_at = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+                        }
                     }
-                    else {
-                        $results[$w.Key] = @{ state = 'unavailable'; windows = @() }
-                    }
-
+                } catch {
+                    $collection = @{ state = 'unavailable'; windows = @() }
+                } finally {
                     try { $proc.Dispose() } catch {}
-                    try { Remove-JunctionSafely -JunctionPath $w.JunctionPath } catch {}
                     try { Remove-TempProfileRootSafely -TempRoot $w.TempRoot } catch {}
                 }
-                else {
-                    $stillActive.Add($w)
-                }
+                $results[$w.Key] = $collection
             }
 
             $activeWorkers = $stillActive
@@ -660,30 +652,11 @@ function Invoke-AgyUsageBatch {
                 try { Stop-ProcessTree -Process $w.Process } catch {}
                 try { $w.Process.Dispose() } catch {}
             }
-            try { Remove-JunctionSafely -JunctionPath $w.JunctionPath } catch {}
             try { Remove-TempProfileRootSafely -TempRoot $w.TempRoot } catch {}
         }
     }
 
     return $results
-}
-
-function Invoke-AgyUsageForProfile {
-    param(
-        [Parameter(Mandatory = $true)][string]$AgyExecutable,
-        [Parameter(Mandatory = $true)][string]$ProfileAcpDir,
-        [Parameter(Mandatory = $true)][int]$PrintTimeoutSecs,
-        [Parameter(Mandatory = $true)][int]$ProcessTimeoutSecs
-    )
-
-    $batch = Invoke-AgyUsageBatch `
-        -AgyExecutable $AgyExecutable `
-        -DistinctProfiles @(@{ Key = 'single'; ProfileAcpDir = $ProfileAcpDir }) `
-        -PrintTimeoutSecs $PrintTimeoutSecs `
-        -ProcessTimeoutSecs $ProcessTimeoutSecs `
-        -MaxConcurrency 1
-
-    return $batch['single']
 }
 
 function Write-JsonAtomicUtf8NoBom {
@@ -732,40 +705,22 @@ $resolvedT3UserData = Resolve-T3UserDataDirectory -ExplicitDir $T3UserDataDir
 $configuredAccounts = Resolve-ConfiguredAccounts -ExplicitAccounts $Accounts -ExplicitAccountsJson $AccountsJson -AccountsConfigPath $ConfigPath
 $previousById = Read-PreviousSnapshots -Path $OutputPath
 
-$profileMap = [ordered]@{}
-foreach ($account in $configuredAccounts) {
-    $id = [string]$account['id']
-    if (-not [string]::IsNullOrWhiteSpace($resolvedT3UserData)) {
+$resultsById = New-Object System.Collections.Hashtable ([System.StringComparer]::Ordinal)
+if ($resolvedAgy -and $resolvedT3UserData) {
+    $profiles = foreach ($account in $configuredAccounts) {
+        $id = [string]$account['id']
         $hash = Get-Sha256Hex -Value $id
-        $profileAcpDir = Join-Path $resolvedT3UserData "providers\antigravity\$hash\antigravity-acp"
-        $profileKey = [System.IO.Path]::GetFullPath($profileAcpDir).ToLowerInvariant()
-    }
-    else {
-        $profileAcpDir = $null
-        $profileKey = $id.ToLowerInvariant()
-    }
-
-    if (-not $profileMap.Contains($profileKey)) {
-        $profileMap[$profileKey] = @{
-            Key           = $profileKey
-            ProfileAcpDir = $profileAcpDir
+        @{
+            Key = $id
+            ProfileAcpDir = Join-Path $resolvedT3UserData "providers\antigravity\$hash\antigravity-acp"
         }
     }
-}
-
-$resultsByProfileKey = New-Object System.Collections.Hashtable ([System.StringComparer]::OrdinalIgnoreCase)
-if ($resolvedAgy -and $resolvedT3UserData) {
-    try {
-        $resultsByProfileKey = Invoke-AgyUsageBatch `
-            -AgyExecutable $resolvedAgy `
-            -DistinctProfiles @($profileMap.Values) `
-            -PrintTimeoutSecs $PrintTimeoutSeconds `
-            -ProcessTimeoutSecs $TimeoutSeconds `
-            -MaxConcurrency $MaxConcurrency
-    }
-    catch {
-        # A batch error must not prevent recording fallback/unavailable states.
-    }
+    $resultsById = Invoke-AgyUsageBatch `
+        -AgyExecutable $resolvedAgy `
+        -DistinctProfiles @($profiles) `
+        -PrintTimeoutSecs $PrintTimeoutSeconds `
+        -ProcessTimeoutSecs $TimeoutSeconds `
+        -MaxConcurrency $MaxConcurrency
 }
 
 $accountResults = New-Object System.Collections.Generic.List[object]
@@ -778,17 +733,8 @@ foreach ($account in $configuredAccounts) {
     $label = [string]$account['label']
     $prev = if ($previousById.ContainsKey($id)) { $previousById[$id] } else { $null }
 
-    if (-not [string]::IsNullOrWhiteSpace($resolvedT3UserData)) {
-        $hash = Get-Sha256Hex -Value $id
-        $profileAcpDir = Join-Path $resolvedT3UserData "providers\antigravity\$hash\antigravity-acp"
-        $profileKey = [System.IO.Path]::GetFullPath($profileAcpDir).ToLowerInvariant()
-    }
-    else {
-        $profileKey = $id.ToLowerInvariant()
-    }
-
-    $collection = if ($resultsByProfileKey.ContainsKey($profileKey)) {
-        $resultsByProfileKey[$profileKey]
+    $collection = if ($resultsById.ContainsKey($id)) {
+        $resultsById[$id]
     }
     else {
         @{ state = 'unavailable'; windows = @() }
@@ -797,7 +743,7 @@ foreach ($account in $configuredAccounts) {
     $state = [string]$collection['state']
     if ($state -eq 'ok') {
         $okCount++
-        $observedAt = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $observedAt = $collection['observed_at']
         $windows = @($collection['windows'])
     }
     else {

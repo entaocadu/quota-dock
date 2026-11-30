@@ -441,7 +441,7 @@ else {
         Assert-True (Test-Path -LiteralPath $witnessPath) "Missing deterministic overlap witness file for $sp"
     }
 
-    # --- Test 10: Duplicate accounts referencing the same profile do not run twice in parallel, execute once, and preserve all account entries and order ---
+    # --- Test 10: Keep the first entry and probe once when an account is listed twice ---
     $dupLockPath = Join-Path $workRoot 'dup-active.lock'
     $dupCountPath = Join-Path $workRoot 'dup-run-count.txt'
     if (Test-Path -LiteralPath $dupLockPath) { Remove-Item -LiteralPath $dupLockPath -Force }
@@ -480,11 +480,10 @@ else {
     Assert-True ($LASTEXITCODE -eq 0) "Duplicate accounts collector run failed with exit code $LASTEXITCODE"
 
     $dupDoc = ([System.IO.File]::ReadAllText($dupOut, [System.Text.Encoding]::UTF8)) | ConvertFrom-Json
-    Assert-True ($dupDoc.accounts.Count -eq 3) 'All configured accounts must be preserved in snapshot'
+    Assert-True ($dupDoc.accounts.Count -eq 2) 'Repeated IDs must be omitted from the snapshot'
     Assert-True ($dupDoc.accounts[0].label -eq 'Shared Primary' -and $dupDoc.accounts[0].id -eq 'acc_shared') 'Account 0 order/data mismatch'
     Assert-True ($dupDoc.accounts[1].label -eq 'Distinct Secondary' -and $dupDoc.accounts[1].id -eq 'acc_distinct') 'Account 1 order/data mismatch'
-    Assert-True ($dupDoc.accounts[2].label -eq 'Shared Tertiary' -and $dupDoc.accounts[2].id -eq 'acc_shared') 'Account 2 order/data mismatch'
-    Assert-True ($dupDoc.accounts[0].state -eq 'ok' -and $dupDoc.accounts[1].state -eq 'ok' -and $dupDoc.accounts[2].state -eq 'ok') 'All accounts should have state ok'
+    Assert-True ($dupDoc.accounts[0].state -eq 'ok' -and $dupDoc.accounts[1].state -eq 'ok') 'Both distinct accounts should have state ok'
 
     # Verify that acc_shared was executed exactly once (no parallel runs and no duplicate runs)
     Assert-True (Test-Path -LiteralPath $dupCountPath) 'Run count file must exist'
