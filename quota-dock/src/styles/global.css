@@ -219,7 +219,7 @@ summary:focus-visible {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 9px;
-  padding: 8px 10px;
+  padding: 7px 10px;
 }
 
 .quota-card.stale {
@@ -231,7 +231,7 @@ summary:focus-visible {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  margin-bottom: 6px;
+  margin-bottom: 5px;
   min-height: 17px;
 }
 
@@ -296,7 +296,7 @@ summary:focus-visible {
   background: var(--bg-cell);
   border: 1px solid rgba(148, 178, 190, 0.08);
   border-radius: 6px;
-  padding: 5px 7px;
+  padding: 4px 7px;
   min-width: 0;
 }
 
@@ -368,7 +368,7 @@ summary:focus-visible {
 /* Native details for renewal times and source */
 .source-details,
 .source-origin {
-  margin-top: 6px;
+  margin-top: 4px;
   font-size: 9.5px;
   color: var(--text-muted);
 }
