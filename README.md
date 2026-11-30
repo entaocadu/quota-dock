@@ -20,7 +20,7 @@ O OpenCode continua sendo o agente de programação. O QuotaDock cuida do acompa
 - **Google/Antigravity:** detecta as contas do plugin do OpenCode e consulta o saldo por modelo. O resumo agrupa Claude, Gemini Flash e Gemini Pro.
 - **OpenAI:** mostra as janelas de limite Codex da conta, usando um login compatível salvo ou uma conexão própria pelo navegador. Não precisa executar nem manter o Codex aberto.
 - **Múltiplas contas:** adapta a altura ao conteúdo; listas grandes usam rolagem. As consultas têm concorrência limitada, sem uma quantidade fixa de cartões.
-- **Atualização:** consulta ao abrir, permite atualização manual e continua consultando em segundo plano. O intervalo padrão é um minuto; os ajustes oferecem 1, 2, 5 ou 10 minutos.
+- **Atualização:** mostra a última leitura salva ao abrir. O botão **Atualizar quotas** consulta as contas sob demanda.
 - **Painel discreto:** visual preto carbono, entrada suave pela direita, arrasto pelo título, suporte à redução de movimento e recolhimento para a bandeja ou barra de tarefas.
 - **Fixação:** pode permanecer acima de outros aplicativos e continuar aberto quando você clicar fora.
 - **Dados locais protegidos:** credenciais ficam no backend; sessões próprias OpenAI usam Windows DPAPI. Não há servidor de telemetria do QuotaDock.

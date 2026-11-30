@@ -20,7 +20,7 @@ O callback usa `127.0.0.1:1455` ou `127.0.0.1:1457` e espera até 180 segundos. 
 
 ## Os valores não mudam imediatamente
 
-As consultas são periódicas e a resposta depende do provedor. O padrão é um minuto; abrir pode reaproveitar uma leitura de até 15 segundos. Use **Atualizar quotas** para forçar uma consulta e confira a data na fonte.
+Ao abrir, o painel mostra a última leitura salva. Use **Atualizar quotas** no painel para consultar os provedores e confira o horário da coleta no rodapé.
 
 Uma **Leitura anterior** não deve ser interpretada como saldo atual. Confira a rede e a autenticação. Não há estimativa de consumo de tokens para inventar quotas ausentes.
 

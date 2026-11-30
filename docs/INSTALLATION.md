@@ -39,7 +39,7 @@ Compare o campo `Hash` com a linha correspondente em `SHA256SUMS.txt`. Faça o m
 
 Encerre pelo menu da bandeja **Sair** e execute o instalador da versão nova. Se for solicitado, remova a instalação anterior antes de instalar a nova. O diretório de dados `%APPDATA%\QuotaDock` deve ser mantido para preservar preferências e sessões próprias.
 
-A série 0.3 mantém as preferências da série 0.2. A migração inicial de versões anteriores ao painel compacto redefine alguns padrões, como o intervalo de consulta e a inicialização automática.
+A série 0.3 mantém as preferências da série 0.2. A migração inicial de versões anteriores ao painel compacto redefine alguns padrões, como a inicialização com o Windows.
 
 O aplicativo não possui atualização automática embutida nesta versão. Downloads são publicados em [Releases](https://github.com/entaocadu/quota-dock/releases).
 

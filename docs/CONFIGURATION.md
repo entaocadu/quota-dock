@@ -28,7 +28,6 @@ Conectar a mesma conta não muda o significado da quota OpenAI. Consulte [fontes
 | Iniciar com o Windows | Registra o executável para iniciar recolhido na sessão do usuário |
 | Fixar acima dos outros apps | Mantém a janela acima e impede o recolhimento ao clicar fora |
 | Mostrar na barra de tarefas | Ao recolher, minimiza na barra; desativado, oculta na bandeja |
-| Intervalo de atualização | Permite 1, 2, 5 ou 10 minutos; padrão de 1 minuto |
 
 Esc e X continuam recolhendo a janela fixada. Para parar o monitoramento, use **Sair** no menu da bandeja. O aplicativo mantém uma única instância.
 
