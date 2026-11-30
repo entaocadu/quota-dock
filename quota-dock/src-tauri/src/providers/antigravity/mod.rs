@@ -439,7 +439,12 @@ pub fn parse_antigravity_cli_quotas(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-                .map(|dt| dt.with_timezone(&Utc));
+                .map(|dt| dt.with_timezone(&Utc))
+                .filter(|reset| {
+                    // A full allowance can still carry the timestamp of its previous renewal.
+                    !(w.remaining_fraction == Some(1.0)
+                        && observed_dt.is_some_and(|observed| *reset <= observed))
+                });
             if let Some(dt) = reset_dt {
                 reset_times.push(dt);
             }
@@ -776,6 +781,16 @@ mod tests {
                     "windows": [
                         { "group": "Gemini", "window": "5h", "remaining_fraction": 0.5, "reset_at": "2026-11-30T17:00:00Z" }
                     ]
+                },
+                {
+                    "id": "antigravity_atg_4",
+                    "label": "ATG 4",
+                    "observed_at": "2026-11-30T13:01:00Z",
+                    "state": "ok",
+                    "windows": [
+                        { "group": "Gemini", "window": "5h", "remaining_fraction": 0.7, "reset_at": "2026-11-30T17:00:00Z" },
+                        { "group": "Claude/GPT", "window": "7d", "remaining_fraction": 1.0, "reset_at": "2026-11-30T13:00:00Z" }
+                    ]
                 }
             ]
         }"#;
@@ -801,6 +816,10 @@ mod tests {
         assert_eq!(snapshots[2].raw_error_code.as_deref(), Some("auth_required"));
         assert_eq!(snapshots[2].windows[0].remaining_percent, Some(50.0));
         assert!(snapshots[2].warnings.is_empty());
+
+        assert_eq!(snapshots[3].status, Availability::Ok);
+        assert_eq!(snapshots[3].windows[1].remaining_percent, Some(100.0));
+        assert_eq!(snapshots[3].windows[1].reset_at, None);
 
         assert!(parse_antigravity_cli_quotas(r#"{"version":2,"accounts":[]}"#, now).is_err());
     }
