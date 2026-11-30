@@ -392,10 +392,8 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                 let _ = show_flyout(app, None);
             }
             "refresh" => {
-                let handle = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    let _ = crate::refresh(&handle, true).await;
-                });
+                let _ = show_flyout(app, None);
+                let _ = app.emit("trigger-refresh", ());
             }
             "quit" => app.exit(0),
             _ => {}

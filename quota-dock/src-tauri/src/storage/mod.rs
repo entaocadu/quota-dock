@@ -81,6 +81,26 @@ pub fn get_history(conn: &Connection, limit: usize) -> Result<Vec<QuotaSnapshot>
     Ok(snapshots)
 }
 
+pub fn get_latest_cached_snapshots(conn: &Connection) -> Result<Vec<QuotaSnapshot>, rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT json_sanitized FROM snapshots WHERE id IN (SELECT MAX(id) FROM snapshots GROUP BY provider, account_key) ORDER BY id ASC",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        let json_str: String = row.get(0)?;
+        Ok(json_str)
+    })?;
+
+    let mut snapshots = Vec::new();
+    for row in rows {
+        if let Ok(json_str) = row {
+            if let Ok(snap) = serde_json::from_str::<QuotaSnapshot>(&json_str) {
+                snapshots.push(snap);
+            }
+        }
+    }
+    Ok(snapshots)
+}
+
 pub fn clear_history(conn: &Connection) -> Result<(), rusqlite::Error> {
     conn.execute("DELETE FROM snapshots", [])?;
     Ok(())
@@ -190,5 +210,62 @@ mod tests {
         clear_history(&conn).unwrap();
         let empty_history = get_history(&conn, 10).unwrap();
         assert_eq!(empty_history.len(), 0);
+    }
+
+    #[test]
+    fn test_get_latest_cached_snapshots() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+
+        let mut snap1 = QuotaSnapshot {
+            schema_version: 1,
+            provider_id: ProviderId::OpenaiCodex,
+            origin: OriginKind::CodexLocalUsage,
+            account_key: "acc_1".to_string(),
+            account_label: "Conta 1".to_string(),
+            status: Availability::Ok,
+            observed_at: Some("2026-11-30T10:00:00Z".to_string()),
+            attempted_at: Some("2026-11-30T10:00:00Z".to_string()),
+            expires_at: None,
+            source_version: None,
+            note: None,
+            windows: vec![],
+            models: vec![],
+            warnings: vec![],
+            raw_error_code: None,
+        };
+        save_snapshot(&conn, &snap1).unwrap();
+
+        // Save a newer version for acc_1
+        snap1.status = Availability::Partial;
+        snap1.attempted_at = Some("2026-11-30T10:05:00Z".to_string());
+        save_snapshot(&conn, &snap1).unwrap();
+
+        // Save another account
+        let snap2 = QuotaSnapshot {
+            schema_version: 1,
+            provider_id: ProviderId::GoogleAntigravity,
+            origin: OriginKind::AntigravityCliSnapshot,
+            account_key: "atg_1".to_string(),
+            account_label: "ATG 1".to_string(),
+            status: Availability::Ok,
+            observed_at: Some("2026-11-30T10:00:00Z".to_string()),
+            attempted_at: Some("2026-11-30T10:00:00Z".to_string()),
+            expires_at: None,
+            source_version: None,
+            note: None,
+            windows: vec![],
+            models: vec![],
+            warnings: vec![],
+            raw_error_code: None,
+        };
+        save_snapshot(&conn, &snap2).unwrap();
+
+        let latest = get_latest_cached_snapshots(&conn).unwrap();
+        assert_eq!(latest.len(), 2);
+        let acc1 = latest.iter().find(|s| s.account_key == "acc_1").unwrap();
+        assert_eq!(acc1.status, Availability::Partial);
+        let atg1 = latest.iter().find(|s| s.account_key == "atg_1").unwrap();
+        assert_eq!(atg1.account_label, "ATG 1");
     }
 }

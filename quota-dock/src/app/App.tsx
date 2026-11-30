@@ -160,15 +160,23 @@ export const App: React.FC = () => {
     loading.current = true;
     setRefreshing(true);
     try {
-      setSnapshots(
-        await invoke<QuotaSnapshot[]>(
-          force ? "request_refresh" : "get_overview",
-        ),
+      const data = await invoke<QuotaSnapshot[]>(
+        force ? "request_refresh" : "get_overview",
       );
+      setSnapshots(data);
       setError(null);
-    } catch {
-      setError("Falha ao atualizar. A leitura anterior pode ter mudado.");
-      setSnapshots((prev) => prev.map((s) => ({ ...s, status: "stale" })));
+    } catch (err: unknown) {
+      const message =
+        typeof err === "string"
+          ? err
+          : "Falha ao atualizar. A leitura anterior pode ter mudado.";
+      setError(message);
+      setSnapshots((prev) =>
+        prev.map((s) => ({
+          ...s,
+          status: s.status === "ok" || s.status === "partial" ? "stale" : s.status,
+        })),
+      );
     } finally {
       setRefreshing(false);
       loading.current = false;
