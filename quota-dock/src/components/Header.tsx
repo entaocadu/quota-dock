@@ -1,6 +1,7 @@
 import React from "react";
 import { RefreshCw, Settings2, X, ArrowLeft } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
+
 export const Header: React.FC<{
   refreshing: boolean;
   onRefresh: () => void;
@@ -21,33 +22,35 @@ export const Header: React.FC<{
     >
       <span className="logo-mark" aria-hidden="true" />
       <h1>QuotaDock</h1>
-      <span className="header-subtitle">OpenCode</span>
     </div>
     <div className="header-actions">
       <button
+        type="button"
         className="icon-btn"
         disabled={refreshing}
         onClick={onRefresh}
         title="Atualizar quotas"
         aria-label="Atualizar quotas"
       >
-        <RefreshCw size={14} className={refreshing ? "spinning" : ""} />
+        <RefreshCw size={13} className={refreshing ? "spinning" : ""} />
       </button>
       <button
+        type="button"
         className="icon-btn"
         onClick={onSettings}
         aria-label={settingsOpen ? "Voltar às quotas" : "Ajustes"}
         title={settingsOpen ? "Voltar às quotas" : "Ajustes"}
       >
-        {settingsOpen ? <ArrowLeft size={14} /> : <Settings2 size={14} />}
+        {settingsOpen ? <ArrowLeft size={13} /> : <Settings2 size={13} />}
       </button>
       <button
+        type="button"
         className="icon-btn"
         onClick={() => void invoke("hide_window")}
-        aria-label="Ocultar na bandeja"
-        title="Ocultar"
+        aria-label="Recolher na bandeja"
+        title="Recolher"
       >
-        <X size={14} />
+        <X size={13} />
       </button>
     </div>
   </header>

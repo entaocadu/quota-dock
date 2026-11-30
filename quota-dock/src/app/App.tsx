@@ -1,25 +1,88 @@
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Header } from "../components/Header";
-import { QuotaCard } from "../components/QuotaCard";
+import { QuotaCard, isSnapshotStale } from "../components/QuotaCard";
 import { SettingsView } from "../components/SettingsView";
 import { FlyoutMotion } from "./flyoutMotion";
 import type { QuotaSnapshot } from "../contracts";
+
+// Chrome height: 40px header + 26px footer + 2px top/bottom window border.
+const FLYOUT_CHROME_HEIGHT = 68;
+
+interface SnapshotGroup {
+  key: string;
+  title: string;
+  items: QuotaSnapshot[];
+}
+
+function groupSnapshots(snapshots: QuotaSnapshot[]): SnapshotGroup[] {
+  const atg: QuotaSnapshot[] = [];
+  const googleLegacy: QuotaSnapshot[] = [];
+  const openai: QuotaSnapshot[] = [];
+  const other: QuotaSnapshot[] = [];
+
+  for (const s of snapshots) {
+    if (s.origin === "antigravity_cli_snapshot") {
+      atg.push(s);
+    } else if (s.providerId === "google-antigravity") {
+      googleLegacy.push(s);
+    } else if (s.providerId === "openai-codex") {
+      openai.push(s);
+    } else {
+      other.push(s);
+    }
+  }
+
+  atg.sort((a, b) =>
+    a.accountLabel.localeCompare(b.accountLabel, "pt-BR", { numeric: true }),
+  );
+
+  const groups: SnapshotGroup[] = [];
+  if (atg.length > 0) groups.push({ key: "atg", title: "Antigravity", items: atg });
+  if (googleLegacy.length > 0)
+    groups.push({ key: "google", title: "Google", items: googleLegacy });
+  if (openai.length > 0)
+    groups.push({ key: "openai", title: "OpenAI", items: openai });
+  if (other.length > 0)
+    groups.push({ key: "other", title: "Outras contas", items: other });
+  return groups;
+}
+
+function formatCollectionTime(snapshots: QuotaSnapshot[], fallback: string | null): string | null {
+  let latestMs = -Infinity;
+  for (const s of snapshots) {
+    const raw = s.observedAt || s.attemptedAt;
+    if (!raw) continue;
+    const ms = new Date(raw).getTime();
+    if (Number.isFinite(ms) && ms > latestMs) {
+      latestMs = ms;
+    }
+  }
+  if (latestMs > -Infinity) {
+    return new Date(latestMs).toLocaleTimeString("pt-BR", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+  return fallback;
+}
+
 export const App: React.FC = () => {
-  const [settingsOpen, setSettingsOpen] = useState(false),
-    [snapshots, setSnapshots] = useState<QuotaSnapshot[]>([]),
-    [refreshing, setRefreshing] = useState(false),
-    [error, setError] = useState<string | null>(null),
-    [lastAttempt, setLastAttempt] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [snapshots, setSnapshots] = useState<QuotaSnapshot[]>([]);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [lastAttempt, setLastAttempt] = useState<string | null>(null);
   const loading = useRef(false);
   const panel = useRef<HTMLDivElement>(null);
   const motion = useRef<FlyoutMotion | null>(null);
-  const [windowPreferences, setWindowPreferences] = useState({
+  const [, setWindowPreferences] = useState({
     pinned: false,
     showInTaskbar: false,
   });
   const content = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     const element = content.current;
     if (!element) return;
@@ -28,7 +91,7 @@ export const App: React.FC = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         void invoke("resize_flyout", {
-          height: Math.ceil(element.getBoundingClientRect().height + 78),
+          height: Math.ceil(element.getBoundingClientRect().height + FLYOUT_CHROME_HEIGHT),
         }).catch(() => {});
       });
     });
@@ -38,6 +101,7 @@ export const App: React.FC = () => {
       cancelAnimationFrame(frame);
     };
   }, []);
+
   useEffect(() => {
     if (!panel.current) return;
     const controller = new FlyoutMotion(
@@ -55,12 +119,11 @@ export const App: React.FC = () => {
       listen<number>("flyout-closing", (e) => {
         void controller.close(e.payload).catch(() => {});
       }),
-      listen<typeof windowPreferences>("window-preferences", (e) =>
-        setWindowPreferences(e.payload),
+      listen<{ pinned: boolean; showInTaskbar: boolean }>(
+        "window-preferences",
+        (e) => setWindowPreferences(e.payload),
       ),
     ];
-    // Query after listeners are installed, so an opening request during page
-    // startup cannot be lost between event subscription and the first snapshot.
     void Promise.all(registrations)
       .then(async () => {
         const state = await invoke<{
@@ -84,6 +147,7 @@ export const App: React.FC = () => {
       registrations.forEach((p) => void p.then((unlisten) => unlisten()));
     };
   }, []);
+
   const loadOverview = useCallback(async (force = false) => {
     if (loading.current) return;
     loading.current = true;
@@ -109,6 +173,7 @@ export const App: React.FC = () => {
       loading.current = false;
     }
   }, []);
+
   useEffect(() => {
     void loadOverview();
     const escape = (e: KeyboardEvent) => {
@@ -138,6 +203,36 @@ export const App: React.FC = () => {
       });
     };
   }, [loadOverview]);
+
+  const groups = useMemo(() => groupSnapshots(snapshots), [snapshots]);
+  const collectionTime = useMemo(
+    () => formatCollectionTime(snapshots, lastAttempt),
+    [snapshots, lastAttempt],
+  );
+  const attentionCount = useMemo(
+    () =>
+      snapshots.filter(
+        (s) => isSnapshotStale(s) || (s.status !== "ok" && s.status !== "partial"),
+      ).length,
+    [snapshots],
+  );
+
+  const footerState = error
+    ? { label: "Falha na coleta", tone: "attention" }
+    : refreshing
+      ? { label: "Sincronizando", tone: "busy" }
+      : attentionCount > 0
+        ? {
+            label: `${attentionCount} ${attentionCount === 1 ? "atenção" : "atenções"}`,
+            tone: "attention",
+          }
+        : snapshots.length > 0
+          ? {
+              label: `${snapshots.length} ${snapshots.length === 1 ? "conta" : "contas"}`,
+              tone: "ok",
+            }
+          : { label: "Sem contas", tone: "busy" };
+
   return (
     <div ref={panel} className="window-container" data-motion="hidden">
       <Header
@@ -165,11 +260,24 @@ export const App: React.FC = () => {
                     : "Nenhuma leitura recebida."}
                 </div>
               )}
-              {snapshots.map((s) => (
-                <QuotaCard
-                  key={s.providerId + "-" + s.accountKey}
-                  snapshot={s}
-                />
+              {groups.map((group) => (
+                <section
+                  key={group.key}
+                  className="provider-group"
+                  aria-label={group.title}
+                >
+                  <div className="group-heading">
+                    <span>{group.title}</span>
+                    <span className="group-count">{group.items.length}</span>
+                  </div>
+                  {group.items.map((s) => (
+                    <QuotaCard
+                      key={s.providerId + "-" + s.accountKey}
+                      snapshot={s}
+                      compactProvider={group.key === "atg"}
+                    />
+                  ))}
+                </section>
               ))}
             </>
           )}
@@ -178,17 +286,14 @@ export const App: React.FC = () => {
       <footer className="footer-bar">
         <span>
           {refreshing
-            ? "Consultando…"
-            : lastAttempt
-              ? "Consulta " + lastAttempt
-              : "Aguardando consulta"}
+            ? "Coletando…"
+            : collectionTime
+              ? `Coleta ${collectionTime}`
+              : "Aguardando coleta"}
         </span>
-        <span>
-          {windowPreferences.pinned
-            ? "Fixado · Esc para recolher"
-            : windowPreferences.showInTaskbar
-              ? "Clique fora para minimizar"
-              : "Clique fora para ocultar"}
+        <span className="footer-state">
+          <span className={`footer-dot ${footerState.tone}`} aria-hidden="true" />
+          {footerState.label}
         </span>
       </footer>
     </div>
