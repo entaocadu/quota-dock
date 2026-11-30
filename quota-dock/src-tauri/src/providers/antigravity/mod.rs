@@ -305,23 +305,7 @@ pub fn read_local_antigravity_cache(
 /// Fixed atomic snapshot path produced by the external Windows collector (`%APPDATA%\QuotaDock\antigravity-cli-quotas.json`).
 /// QuotaDock only reads this file and never invokes the CLI or reads token files for it.
 pub fn get_antigravity_cli_quotas_path() -> PathBuf {
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        if !appdata.trim().is_empty() {
-            return PathBuf::from(appdata)
-                .join("QuotaDock")
-                .join("antigravity-cli-quotas.json");
-        }
-    }
-    if let Ok(user_profile) = std::env::var("USERPROFILE") {
-        if !user_profile.trim().is_empty() {
-            return PathBuf::from(user_profile)
-                .join("AppData")
-                .join("Roaming")
-                .join("QuotaDock")
-                .join("antigravity-cli-quotas.json");
-        }
-    }
-    PathBuf::from("antigravity-cli-quotas.json")
+    crate::storage::get_app_db_path().with_file_name("antigravity-cli-quotas.json")
 }
 
 fn parse_window_seconds(window: &str) -> Option<i64> {
@@ -336,21 +320,21 @@ fn parse_window_seconds(window: &str) -> Option<i64> {
         .and_then(|v| v.parse::<i64>().ok())
         .filter(|v| *v > 0)
     {
-        return Some(n * 3_600);
+        return n.checked_mul(3_600);
     }
     if let Some(n) = lower
         .strip_suffix('d')
         .and_then(|v| v.parse::<i64>().ok())
         .filter(|v| *v > 0)
     {
-        return Some(n * 86_400);
+        return n.checked_mul(86_400);
     }
     if let Some(n) = lower
         .strip_suffix('m')
         .and_then(|v| v.parse::<i64>().ok())
         .filter(|v| *v > 0)
     {
-        return Some(n * 60);
+        return n.checked_mul(60);
     }
     if let Some(n) = lower
         .strip_suffix('s')

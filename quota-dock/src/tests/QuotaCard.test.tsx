@@ -115,8 +115,8 @@ describe("QuotaCard truthful presentation", () => {
 
     const html = renderToStaticMarkup(<QuotaCard snapshot={cliSnapshot} />);
     expect(html).toContain("ATG 3");
-    expect(html).toContain("Ao vivo");
-    expect(html).toContain("Antigravity · snapshot local");
+    expect(html).toContain("Atualizada");
+    expect(html).toContain("Antigravity ATG 3");
     expect(html).toContain("Gemini · 5h");
     expect(html).toContain("Gemini · 7d");
     expect(html).toContain("Claude/GPT · 5h");

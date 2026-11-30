@@ -89,7 +89,7 @@ async fn refresh(app: &tauri::AppHandle, force: bool) -> Result<Vec<QuotaSnapsho
         }
         let _=conn.execute("DELETE FROM snapshots WHERE id NOT IN (SELECT id FROM snapshots ORDER BY id DESC LIMIT 2000)",[]);
     }
-    *state.cache.lock().await = Some((Instant::now(), cli_snapshot_mtime(), snapshots.clone()));
+    *state.cache.lock().await = Some((Instant::now(), current_mtime, snapshots.clone()));
     let _ = app.emit("quotas-updated", &snapshots);
     Ok(snapshots)
 }
@@ -108,6 +108,7 @@ fn retain_previous_readings(
         );
         let matches = previous.iter().filter(|old| {
             old.provider_id == s.provider_id
+                && (s.origin != OriginKind::AntigravityCliSnapshot || old.origin == s.origin)
                 && (old.account_key == s.account_key || s.account_key == "source-error")
                 && (!old.windows.is_empty() || !old.models.is_empty())
         });

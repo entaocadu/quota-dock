@@ -41,6 +41,8 @@ export const QuotaCard: React.FC<{
 }> = ({ snapshot: s }) => {
   const nowMs = Date.now();
   const google = s.providerId === "google-antigravity";
+  const antigravityCli = s.origin === "antigravity_cli_snapshot";
+  const providerLabel = antigravityCli ? "Antigravity" : google ? "Google" : "OpenAI";
   const usesWindows = s.windows.length > 0;
   const usesModelSummary = google && !usesWindows && s.models.length > 0;
   const groups = new Map<string, typeof s.models>();
@@ -98,10 +100,12 @@ export const QuotaCard: React.FC<{
       : s.rawErrorCode === "unavailable"
         ? "Leitura anterior · falha"
         : "Leitura anterior"
-    : labels[s.status];
+    : antigravityCli && s.status === "ok"
+      ? "Atualizada"
+      : labels[s.status];
   const source =
-    s.origin === "antigravity_cli_snapshot"
-      ? "Antigravity · snapshot local"
+    antigravityCli
+      ? "Antigravity"
       : s.origin === "antigravity_plugin_cache"
         ? "Cache do OpenCode"
         : google
@@ -130,11 +134,11 @@ export const QuotaCard: React.FC<{
   return (
     <section
       className={"quota-card" + (old ? " stale" : "")}
-      aria-label={(google ? "Google" : "OpenAI") + " " + s.accountLabel}
+      aria-label={providerLabel + " " + s.accountLabel}
     >
       <div className="card-header">
         <span className="provider-name">
-          {google ? "Google" : "OpenAI"}
+          {providerLabel}
           <span className="account-label">{s.accountLabel}</span>
         </span>
         <span
