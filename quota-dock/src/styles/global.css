@@ -209,13 +209,22 @@ summary:focus-visible {
 .quota-item-header {
   display: flex;
   justify-content: space-between;
-  gap: 12px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 10px;
   font-size: 11px;
   margin-bottom: 5px;
 }
 .quota-label {
   color: var(--text-secondary);
   overflow-wrap: anywhere;
+}
+.quota-item-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-left: auto;
+  flex-shrink: 0;
 }
 .quota-value {
   font-variant-numeric: tabular-nums;
@@ -240,12 +249,13 @@ summary:focus-visible {
   background: #55585e;
 }
 .reset-time {
-  display: block;
   color: var(--text-muted);
   font-size: 9px;
-  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-.source-details {
+.source-details,
+.source-origin {
   margin-top: 9px;
   font-size: 9px;
   color: var(--text-muted);
@@ -365,10 +375,8 @@ summary:focus-visible {
   line-height: 13px;
   margin-bottom: 3px;
 }
-.reset-time {
-  display: none;
-}
-.source-details {
+.source-details,
+.source-origin {
   margin-top: 6px;
   line-height: 11px;
 }

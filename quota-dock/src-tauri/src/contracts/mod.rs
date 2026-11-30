@@ -19,6 +19,7 @@ pub enum OriginKind {
     OpenaiUndocumentedOptIn,
     AntigravityPluginCache,
     AntigravityPrivateOptIn,
+    AntigravityCliSnapshot,
     OpencodeStats,
 }
 

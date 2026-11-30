@@ -1,7 +1,10 @@
 use crate::contracts::{
     Availability, ModelQuota, OriginKind, ProviderId, QuotaSnapshot, QuotaWindow,
 };
-use crate::providers::antigravity::{get_default_accounts_path, parse_antigravity_accounts};
+use crate::providers::antigravity::{
+    get_antigravity_cli_quotas_path, get_default_accounts_path, parse_antigravity_accounts,
+    read_antigravity_cli_quotas,
+};
 use crate::quota::normalization::{epoch_seconds_to_iso, to_remaining_from_used};
 use crate::security::masking::{hash_account_key, mask_email};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -297,7 +300,35 @@ async fn google_access(c: &Client, a: &Value) -> Result<String, String> {
         .insert(key, (token.clone(), expires));
     Ok(token)
 }
+pub async fn try_query_google_cli_snapshot(
+    cli_path: &Path,
+) -> Option<Result<Vec<QuotaSnapshot>, String>> {
+    if !cli_path.exists() {
+        return None;
+    }
+    match read_antigravity_cli_quotas(Some(cli_path), Utc::now()) {
+        Ok(Some(snapshots)) => Some(Ok(snapshots)),
+        Ok(None) => None,
+        Err(err) if err.starts_with("Falha ao ler") => {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            match read_antigravity_cli_quotas(Some(cli_path), Utc::now()) {
+                Ok(Some(snapshots)) => Some(Ok(snapshots)),
+                Ok(None) => None,
+                Err(retry_err) => Some(Err(retry_err)),
+            }
+        }
+        Err(err) => Some(Err(err)),
+    }
+}
+
 pub async fn query_google_live() -> Result<Vec<QuotaSnapshot>, String> {
+    // Prioritize the atomic CLI snapshot when configured, avoiding duplicate accounts
+    // and incidental calls to the legacy internal Google API.
+    let cli_path = get_antigravity_cli_quotas_path();
+    if let Some(result) = try_query_google_cli_snapshot(&cli_path).await {
+        return result;
+    }
+
     let path = get_default_accounts_path();
     if !path.exists() {
         return Ok(vec![]);
@@ -821,5 +852,59 @@ mod tests {
         assert_eq!(s.windows[0].remaining_percent, None);
         assert_eq!(s.windows[0].allowed, None);
         assert!(parse_openai_usage(&json!({"unexpected":true})).is_err());
+    }
+
+    #[tokio::test]
+    async fn prioritizes_cli_snapshot_when_present_and_returns_none_when_absent() {
+        let dir = std::env::temp_dir().join(format!(
+            "quotadock_cli_test_{}_{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cli_file = dir.join("antigravity-cli-quotas.json");
+
+        assert!(try_query_google_cli_snapshot(&cli_file).await.is_none());
+
+        let now = Utc::now().to_rfc3339();
+        let reset = (Utc::now() + chrono::Duration::hours(2)).to_rfc3339();
+        std::fs::write(
+            &cli_file,
+            json!({
+                "version": 1,
+                "accounts": [{
+                    "id": "antigravity_atg_3",
+                    "label": "ATG 3",
+                    "observed_at": now,
+                    "state": "ok",
+                    "windows": [{
+                        "group": "Gemini",
+                        "window": "5h",
+                        "remaining_fraction": 0.81,
+                        "reset_at": reset
+                    }]
+                }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let loaded = try_query_google_cli_snapshot(&cli_file)
+            .await
+            .expect("present snapshot must take priority")
+            .expect("valid snapshot");
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].origin, OriginKind::AntigravityCliSnapshot);
+        assert_eq!(loaded[0].account_label, "ATG 3");
+        assert_eq!(loaded[0].windows[0].remaining_percent, Some(81.0));
+
+        // Invalid version must surface as error rather than falling back to legacy internal API.
+        std::fs::write(&cli_file, r#"{"version":99,"accounts":[]}"#).unwrap();
+        assert!(try_query_google_cli_snapshot(&cli_file)
+            .await
+            .expect("configured snapshot still owns Google source")
+            .is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
