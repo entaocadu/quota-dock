@@ -1,5 +1,41 @@
 import { describe, it, expect } from 'vitest';
-import { QuotaSnapshot, Availability } from '../contracts';
+import {
+  QuotaSnapshot,
+  Availability,
+  DEFAULT_THEME_ID,
+  THEME_OPTIONS,
+  normalizeThemeId,
+} from '../contracts';
+
+describe('Theme contracts and fallback', () => {
+  it('exposes the four approved theme options in stable order', () => {
+    expect(THEME_OPTIONS.map((t) => t.id)).toEqual([
+      'carbon-dark',
+      'iris',
+      'ember',
+      'light',
+    ]);
+    expect(THEME_OPTIONS.map((t) => t.name)).toEqual([
+      'Carbono Azul',
+      'Íris',
+      'Brasa',
+      'Porcelana',
+    ]);
+  });
+
+  it('preserves valid theme IDs and falls back unknown legacy values to carbon-dark', () => {
+    expect(DEFAULT_THEME_ID).toBe('carbon-dark');
+    expect(normalizeThemeId('carbon-dark')).toBe('carbon-dark');
+    expect(normalizeThemeId('iris')).toBe('iris');
+    expect(normalizeThemeId('ember')).toBe('ember');
+    expect(normalizeThemeId('light')).toBe('light');
+    expect(normalizeThemeId('mint-dark')).toBe('carbon-dark');
+    expect(normalizeThemeId('dark')).toBe('carbon-dark');
+    expect(normalizeThemeId('')).toBe('carbon-dark');
+    expect(normalizeThemeId(null)).toBe('carbon-dark');
+    expect(normalizeThemeId(undefined)).toBe('carbon-dark');
+  });
+});
 
 describe('Quota Contracts and Formatting', () => {
   it('correctly models an OpenAI Codex snapshot', () => {
