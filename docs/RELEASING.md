@@ -14,12 +14,12 @@ Este guia é para o mantenedor. O instalador e o pacote portátil são publicado
 
 Compile com `npm run tauri build -- --bundles nsis`. Nomeie os arquivos como `QuotaDock-<versão>-Setup.exe` e `QuotaDock-<versão>-Portable.zip`.
 
-No portátil GNU, inclua somente `QuotaDock.exe`, `WebView2Loader.dll` e instruções de uso. Nunca compacte a pasta do perfil Windows, `%APPDATA%\QuotaDock`, `.tools/`, arquivos de login, bancos ou resultados de consultas.
+No portátil GNU, inclua `QuotaDock.exe`, `WebView2Loader.dll`, a pasta de recursos `antigravity-quota/` (contendo `collect-antigravity-cli-quotas.ps1`, `register-antigravity-quota-task.ps1` e `antigravity-cli-accounts.example.json`) e instruções de uso. Preserve tanto o instalador NSIS quanto o pacote portátil com suporte ao runtime WebView2. Nunca compacte a pasta do perfil Windows, `%APPDATA%\QuotaDock`, `.tools/`, arquivos de login, bancos ou resultados de consultas.
 
 Gere `SHA256SUMS.txt` para o instalador e o ZIP. Exemplo na pasta que contém os downloads:
 
 ```powershell
-$downloads = @('QuotaDock-0.3.0-Setup.exe', 'QuotaDock-0.3.0-Portable.zip')
+$downloads = @('QuotaDock-0.4.0-Setup.exe', 'QuotaDock-0.4.0-Portable.zip')
 $lines = foreach ($file in $downloads) {
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
     "$hash  $file"

@@ -17,11 +17,12 @@ O OpenCode continua sendo o agente de programação. O QuotaDock cuida do acompa
 
 ## O que ele faz
 
-- **Google/Antigravity:** detecta as contas do plugin do OpenCode e consulta o saldo por modelo. O resumo agrupa Claude, Gemini Flash e Gemini Pro.
+- **Google/Antigravity:** detecta as contas do plugin do OpenCode e consulta o saldo por modelo. O resumo agrupa Claude, Gemini Flash e Gemini Pro. Suporta integração opcional com o coletor Antigravity CLI / T3.
 - **OpenAI:** mostra as janelas de limite Codex da conta, usando um login compatível salvo ou uma conexão própria pelo navegador. Não precisa executar nem manter o Codex aberto.
-- **Múltiplas contas:** adapta a altura ao conteúdo; listas grandes usam rolagem. As consultas têm concorrência limitada, sem uma quantidade fixa de cartões.
-- **Atualização:** mostra a última leitura salva ao abrir. O botão **Atualizar quotas** consulta as contas sob demanda.
-- **Painel discreto:** visual preto carbono, entrada suave pela direita, arrasto pelo título, suporte à redução de movimento e recolhimento para a bandeja ou barra de tarefas.
+- **Múltiplas contas e concorrência:** adapta a altura ao conteúdo; listas grandes usam rolagem. As consultas usam concorrência limitada entre contas, preservando a ordem estável dos cartões.
+- **Atualização manual sob demanda:** mostra a última leitura salva ao abrir. O botão **Atualizar quotas** consulta as contas sob demanda, sem timers periódicos em segundo plano.
+- **Quatro temas de aparência:** escolha entre Carbono Azul (grafite e azul), Íris (violeta e lavanda), Brasa (carvão e cobre) e Porcelana (marfim e framboesa).
+- **Painel discreto:** entrada suave pela direita, arrasto pelo título, suporte à redução de movimento e recolhimento para a bandeja ou barra de tarefas.
 - **Fixação:** pode permanecer acima de outros aplicativos e continuar aberto quando você clicar fora.
 - **Dados locais protegidos:** credenciais ficam no backend; sessões próprias OpenAI usam Windows DPAPI. Não há servidor de telemetria do QuotaDock.
 
@@ -30,7 +31,7 @@ O OpenCode continua sendo o agente de programação. O QuotaDock cuida do acompa
 ## Comece por aqui
 
 1. Tenha o OpenCode configurado com as contas que deseja acompanhar. Para Google, use o [plugin Antigravity compatível](https://github.com/pieliesdie/opencode-antigravity-auth).
-2. Baixe `QuotaDock-0.3.0-Setup.exe` na [release atual](https://github.com/entaocadu/quota-dock/releases/latest). O aplicativo requer Windows 10/11 x64 e Microsoft WebView2.
+2. Baixe `QuotaDock-0.4.0-Setup.exe` na [release atual](https://github.com/entaocadu/quota-dock/releases/latest). O aplicativo requer Windows 10/11 x64 e Microsoft WebView2.
 3. Abra o QuotaDock pelo ícone da bandeja de apps do Windows. Ele inicia recolhido.
 4. Para uma sessão OpenAI com renovação independente, acesse **Ajustes → Adicionar conta OpenAI** e conecte a mesma conta usada no OpenCode. Repita para outras contas.
 
@@ -48,7 +49,7 @@ Também há um pacote portátil. Mantenha `WebView2Loader.dll` ao lado de `Quota
 | Clique na fonte abaixo da conta | Abre detalhes, modelos e horários informados |
 | Menu da bandeja → Sair | Encerra o aplicativo |
 
-Em **Ajustes**, escolha iniciar com o Windows, fixar acima de outros apps, mostrar na barra de tarefas e definir o intervalo de atualização. [Guia de configuração](docs/CONFIGURATION.md).
+Em **Ajustes**, escolha o tema de aparência, iniciar com o Windows, fixar acima de outros apps e mostrar na barra de tarefas. [Guia de configuração](docs/CONFIGURATION.md).
 
 <details>
 <summary>Ver o painel na área de trabalho do Windows</summary>

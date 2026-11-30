@@ -1,12 +1,14 @@
 # Changelog
 
-## Não lançado — documentação e estrutura
+## 0.4.0 — 2026-11-30
 
-- README na raiz apresenta o monitor como complemento do OpenCode, com prints editados para privacidade.
-- Guias de instalação, contas, fontes, solução de problemas, arquitetura, desenvolvimento, validação e releases.
-- Licença MIT, política de segurança, contribuição, formulários de issues e modelo de PR.
-- CI Windows com Node.js 24 e verificação dos links da documentação.
-- Remoção de métricas antigas sem metodologia reproduzível e correção do requisito Node.js para Vitest 5.
+- Quatro temas de aparência selecionáveis em Ajustes: Carbono Azul (`carbon-dark`, padrão grafite e azul), Íris (`iris`, violeta e lavanda), Brasa (`ember`, carvão e cobre) e Porcelana (`light`, marfim e framboesa), com persistência local em SQLite.
+- Atualização de quotas estritamente manual sob demanda pelo botão **Atualizar quotas** no painel, eliminando consultas periódicas por temporizador em segundo plano e apresentando imediatamente o cache salvo na abertura.
+- Coleta concorrente limitada entre contas Google e OpenAI, acelerando o tempo de resposta sob demanda e mantendo a ordem estável dos cartões.
+- Inclusão declarativa dos recursos de runtime em `antigravity-quota/` (`collect-antigravity-cli-quotas.ps1`, `register-antigravity-quota-task.ps1` e `antigravity-cli-accounts.example.json`) ao lado do executável no instalador NSIS e orientações para o pacote portátil.
+- Suporte à integração opcional com o coletor Antigravity CLI / T3 (`antigravity_cli_snapshot`) configurada uma vez pelo usuário para execução sob demanda, utilizando launcher silencioso em C# sem janela de console e sem incorporar credenciais.
+- Reorganização e saneamento da documentação: guias de instalação, configuração, fontes de dados, solução de problemas, arquitetura, desenvolvimento, validação e releases, além de CI com Node.js 24 e checagem de links.
+- Bump coordenado de versão 0.4.0 em `package.json`, `package-lock.json`, `Cargo.toml`, `Cargo.lock` e `tauri.conf.json`, preservando requisitos e compatibilidade com Microsoft WebView2.
 
 ## 0.3.0 — 2026-10-12
 
