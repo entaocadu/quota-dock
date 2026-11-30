@@ -53,7 +53,7 @@ const formatReset = (iso: string | null, nowMs = Date.now()): string | null => {
 const normalizeFamily = (raw: string): string => {
   const trimmed = raw.trim();
   if (/^gemini models$/i.test(trimmed)) return "Gemini";
-  if (/^claude\s*(?:\/|and)\s*gpt(?: models)?$/i.test(trimmed)) return "Claude e GPT";
+  if (/^claude\s*(?:\/|and)\s*gpt(?: models)?$/i.test(trimmed)) return "Claude/GPT";
   return trimmed;
 };
 

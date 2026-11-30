@@ -127,8 +127,8 @@ describe("QuotaCard truthful presentation", () => {
     expect(html).toContain('class="quota-grid"');
     expect(html).toContain("Gemini · 5 h");
     expect(html).toContain("Gemini · Semana");
-    expect(html).toContain("Claude e GPT · 5 h");
-    expect(html).toContain("Claude e GPT · Semana");
+    expect(html).toContain("Claude/GPT · 5 h");
+    expect(html).toContain("Claude/GPT · Semana");
     expect(html).toContain("81%");
     expect(html).toContain("20%");
     expect(html).toContain("0%");
