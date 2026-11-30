@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { QuotaCard } from "../components/QuotaCard";
+import { QuotaCard, formatWindowLabel } from "../components/QuotaCard";
+import { Header } from "../components/Header";
 import type { QuotaSnapshot } from "../contracts";
 
 const snapshot: QuotaSnapshot = {
@@ -26,6 +27,7 @@ const snapshot: QuotaSnapshot = {
   ],
   warnings: [],
 };
+
 describe("QuotaCard truthful presentation", () => {
   it("identifies old values as a previous reading, not current remaining quota", () => {
     const html = renderToStaticMarkup(<QuotaCard snapshot={snapshot} />);
@@ -33,6 +35,7 @@ describe("QuotaCard truthful presentation", () => {
     expect(html).toContain("0,4%");
     expect(html).not.toContain("0% restante");
   });
+
   it("does not invent an HTTP 401 for a generic authorization error", () => {
     const html = renderToStaticMarkup(
       <QuotaCard
@@ -42,6 +45,7 @@ describe("QuotaCard truthful presentation", () => {
     expect(html).not.toContain("401");
     expect(html).toContain("Autenticação");
   });
+
   it("does not render a filled bar for missing values", () => {
     const html = renderToStaticMarkup(
       <QuotaCard
@@ -56,7 +60,7 @@ describe("QuotaCard truthful presentation", () => {
     expect(html).toContain("Sem leitura");
   });
 
-  it("renders all reported Antigravity CLI windows and visible reset times without family aggregation", () => {
+  it("renders all 4 Antigravity CLI windows in a 2-column grid with readable labels and details", () => {
     const cliSnapshot: QuotaSnapshot = {
       schemaVersion: 1,
       providerId: "google-antigravity",
@@ -81,8 +85,8 @@ describe("QuotaCard truthful presentation", () => {
         {
           id: "1:Gemini:7d",
           label: "Gemini · 7d",
-          usedPercent: 6,
-          remainingPercent: 94,
+          usedPercent: 80,
+          remainingPercent: 20,
           windowSeconds: 604800,
           resetAt: "2099-12-05T12:00:00Z",
           allowed: true,
@@ -113,21 +117,56 @@ describe("QuotaCard truthful presentation", () => {
       warnings: [],
     };
 
-    const html = renderToStaticMarkup(<QuotaCard snapshot={cliSnapshot} />);
+    const html = renderToStaticMarkup(
+      <QuotaCard snapshot={cliSnapshot} compactProvider />,
+    );
     expect(html).toContain("ATG 3");
-    expect(html).toContain("Atualizada");
     expect(html).toContain("Antigravity ATG 3");
-    expect(html).toContain("Gemini · 5h");
-    expect(html).toContain("Gemini · 7d");
-    expect(html).toContain("Claude/GPT · 5h");
-    expect(html).toContain("Claude/GPT · weekly");
+    expect(html).not.toContain("Atualizada");
+    expect(html).not.toContain("Ao vivo");
+    expect(html).toContain('class="quota-grid"');
+    expect(html).toContain("Gemini · 5 h");
+    expect(html).toContain("Gemini · Semana");
+    expect(html).toContain("Claude e GPT · 5 h");
+    expect(html).toContain("Claude e GPT · Semana");
     expect(html).toContain("81%");
-    expect(html).toContain("94%");
+    expect(html).toContain("20%");
     expect(html).toContain("0%");
     expect(html).toContain("62%");
+    expect(html).toContain("quota-value low");
+    expect(html).toContain("quota-value critical");
+    expect(html).toContain("<details");
     expect(html).toContain('class="reset-time"');
     expect(html).toContain("Renova ");
     expect(html).not.toContain("Resumo: menor saldo informado por família.");
+  });
+
+  it("formats dynamic and OpenAI windows cleanly", () => {
+    expect(
+      formatWindowLabel({
+        id: "codex/primary",
+        label: "Janela de 5h",
+        usedPercent: 10,
+        remainingPercent: 90,
+        windowSeconds: 18000,
+        resetAt: null,
+        allowed: true,
+        scope: "codex",
+      }),
+    ).toBe("5 h");
+
+    expect(
+      formatWindowLabel({
+        id: "custom:1",
+        label: "Custom Family · 24h",
+        usedPercent: 0,
+        remainingPercent: 100,
+        windowSeconds: 86400,
+        resetAt: null,
+        allowed: true,
+        scope: "Custom Family",
+      }),
+    ).toBe("Custom Family · 24h");
   });
 
   it("marks expired windows and collector failures as previous readings without repeating messages", () => {
@@ -206,5 +245,19 @@ describe("QuotaCard truthful presentation", () => {
     );
     expect(emptyAuthHtml).toContain("Autenticação");
     expect(emptyAuthHtml.split(message).length - 1).toBe(1);
+  });
+
+  it("renders Header without OpenCode subtitle", () => {
+    const html = renderToStaticMarkup(
+      <Header
+        refreshing={false}
+        onRefresh={() => {}}
+        settingsOpen={false}
+        onSettings={() => {}}
+        onDragStart={() => {}}
+      />,
+    );
+    expect(html).toContain("QuotaDock");
+    expect(html).not.toContain("OpenCode");
   });
 });

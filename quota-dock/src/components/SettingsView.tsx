@@ -2,15 +2,17 @@ import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { PublicSettings, SafeSettingsPatch } from "../contracts";
+
 export const SettingsView: React.FC = () => {
-  const [settings, setSettings] = useState<PublicSettings | null>(null),
-    [error, setError] = useState<string | null>(null),
-    [saving, setSaving] = useState(false);
+  const [settings, setSettings] = useState<PublicSettings | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [connections, setConnections] = useState<
     { accountKey: string; accountLabel: string }[]
   >([]);
   const [connecting, setConnecting] = useState(false);
   const [loginMessage, setLoginMessage] = useState<string | null>(null);
+
   useEffect(() => {
     void invoke<PublicSettings>("get_settings")
       .then(setSettings)
@@ -29,6 +31,7 @@ export const SettingsView: React.FC = () => {
       void pending.then((f) => f());
     };
   }, []);
+
   const connect = async (accountKey?: string) => {
     setConnecting(true);
     setLoginMessage(
@@ -43,6 +46,7 @@ export const SettingsView: React.FC = () => {
       );
     }
   };
+
   const update = async (patch: SafeSettingsPatch) => {
     setSaving(true);
     try {
@@ -54,96 +58,114 @@ export const SettingsView: React.FC = () => {
       setSaving(false);
     }
   };
+
   return (
     <div className="settings-view">
-      <h2>Ajustes</h2>
+      <div className="settings-header">
+        <h2>Ajustes</h2>
+      </div>
+
       {error && (
         <p className="error-note" role="alert">
           {error}
         </p>
       )}
+
       {settings && (
         <>
-          <label className="setting-row">
-            <span>
-              Fixar acima dos outros apps
-              <small>Continua aberto ao clicar fora. Esc ainda recolhe.</small>
-            </span>
-            <input
-              type="checkbox"
-              disabled={saving}
-              checked={settings.pinned}
-              onChange={(e) => void update({ pinned: e.target.checked })}
-            />
-          </label>
-          <label className="setting-row">
-            <span>
-              Mostrar na barra de tarefas
-              <small>
-                {settings.showInTaskbar
-                  ? "Ao recolher, fica minimizado na barra."
-                  : "Aparece somente na bandeja de apps ocultos."}
-              </small>
-            </span>
-            <input
-              type="checkbox"
-              disabled={saving}
-              checked={settings.showInTaskbar}
-              onChange={(e) => void update({ showInTaskbar: e.target.checked })}
-            />
-          </label>
-          <label className="setting-row">
-            <span>
-              Iniciar com o Windows
-              <small>Em segundo plano, apenas na bandeja.</small>
-            </span>
-            <input
-              type="checkbox"
-              disabled={saving}
-              checked={settings.startWithWindows}
-              onChange={(e) =>
-                void update({ startWithWindows: e.target.checked })
-              }
-            />
-          </label>
-          <label className="setting-row">
-            <span>
-              Atualização automática
-              <small>Também consulta ao abrir a janela.</small>
-            </span>
-            <select
-              disabled={saving}
-              value={settings.pollIntervalMins}
-              onChange={(e) =>
-                void update({ pollIntervalMins: Number(e.target.value) })
-              }
-            >
-              <option value={1}>1 min</option>
-              <option value={2}>2 min</option>
-              <option value={5}>5 min</option>
-              <option value={10}>10 min</option>
-            </select>
-          </label>
-          <p className="source-note">
-            As consultas vão diretamente à Google e à OpenAI. O QuotaDock não
-            envia seus dados a um servidor próprio.
-          </p>
-          <p className="source-note">
-            OpenAI:{" "}
-            {connections.length > 0
-              ? `${connections.length} conexão(ões) própria(s), com renovação automática.`
-              : "leitura do login local da mesma conta, sem executar o Codex."}{" "}
-            Limites específicos do compartilhamento com o OpenCode podem ser
-            diferentes.
-          </p>
-          <div>
-            <button
-              className="connect-btn"
-              onClick={() => void connect()}
-              disabled={connecting}
-            >
-              {connecting ? "Aguardando navegador…" : "Adicionar conta OpenAI"}
-            </button>
+          <section className="settings-group" aria-label="Comportamento da janela">
+            <span className="settings-group-title">Janela e coleta</span>
+
+            <label className="setting-row">
+              <span className="setting-row-text">
+                Fixar acima dos outros apps
+                <small>Continua aberto ao clicar fora. Esc ainda recolhe.</small>
+              </span>
+              <input
+                type="checkbox"
+                disabled={saving}
+                checked={settings.pinned}
+                onChange={(e) => void update({ pinned: e.target.checked })}
+              />
+            </label>
+
+            <label className="setting-row">
+              <span className="setting-row-text">
+                Mostrar na barra de tarefas
+                <small>
+                  {settings.showInTaskbar
+                    ? "Ao recolher, fica minimizado na barra."
+                    : "Aparece somente na bandeja de apps ocultos."}
+                </small>
+              </span>
+              <input
+                type="checkbox"
+                disabled={saving}
+                checked={settings.showInTaskbar}
+                onChange={(e) =>
+                  void update({ showInTaskbar: e.target.checked })
+                }
+              />
+            </label>
+
+            <label className="setting-row">
+              <span className="setting-row-text">
+                Iniciar com o Windows
+                <small>Em segundo plano, apenas na bandeja.</small>
+              </span>
+              <input
+                type="checkbox"
+                disabled={saving}
+                checked={settings.startWithWindows}
+                onChange={(e) =>
+                  void update({ startWithWindows: e.target.checked })
+                }
+              />
+            </label>
+
+            <label className="setting-row">
+              <span className="setting-row-text">
+                Atualização automática
+                <small>Também consulta ao abrir a janela.</small>
+              </span>
+              <select
+                disabled={saving}
+                value={settings.pollIntervalMins}
+                onChange={(e) =>
+                  void update({ pollIntervalMins: Number(e.target.value) })
+                }
+              >
+                <option value={1}>1 min</option>
+                <option value={2}>2 min</option>
+                <option value={5}>5 min</option>
+                <option value={10}>10 min</option>
+              </select>
+            </label>
+          </section>
+
+          <section className="settings-group" aria-label="Conexões OpenAI">
+            <span className="settings-group-title">Conexões e fontes</span>
+
+            <p className="source-note">
+              OpenAI:{" "}
+              {connections.length > 0
+                ? `${connections.length} conexão(ões) própria(s), com renovação automática.`
+                : "leitura do login local da mesma conta, sem executar o Codex."}{" "}
+              Limites específicos do compartilhamento com o OpenCode podem ser
+              diferentes.
+            </p>
+
+            <div>
+              <button
+                type="button"
+                className="connect-btn"
+                onClick={() => void connect()}
+                disabled={connecting}
+              >
+                {connecting ? "Aguardando navegador…" : "Adicionar conta OpenAI"}
+              </button>
+            </div>
+
             {connections.length === 0 && (
               <p className="source-note">
                 Conecte cada conta uma vez para renovar sua sessão sem depender
@@ -151,13 +173,15 @@ export const SettingsView: React.FC = () => {
                 Antigravity são detectadas automaticamente.
               </p>
             )}
+
             {connections.map((account, i) => (
               <div className="connection-row" key={account.accountKey}>
                 <span>
                   {i + 1} · {account.accountLabel}
                 </span>
                 <button
-                  className="connect-btn"
+                  type="button"
+                  className="connect-btn secondary"
                   disabled={connecting}
                   onClick={() => void connect(account.accountKey)}
                 >
@@ -165,15 +189,18 @@ export const SettingsView: React.FC = () => {
                 </button>
               </div>
             ))}
+
             {loginMessage && (
               <p className="source-note" role="status">
                 {loginMessage}
               </p>
             )}
-          </div>
+          </section>
+
           <p className="source-note">
-            Arraste o título para mover a janela. Ao reabrir, ela volta à
-            borda direita da tela.
+            As consultas vão diretamente à Google e à OpenAI. O QuotaDock não
+            envia seus dados a um servidor próprio. Arraste o título para mover
+            a janela; ao reabrir, ela volta à borda direita da tela.
           </p>
         </>
       )}
