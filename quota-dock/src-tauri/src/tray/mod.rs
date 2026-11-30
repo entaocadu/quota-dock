@@ -375,9 +375,8 @@ pub fn show_flyout(
 }
 pub fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let open = MenuItem::with_id(app, "open", "Abrir QuotaDock", true, None::<&str>)?;
-    let refresh = MenuItem::with_id(app, "refresh", "Atualizar quotas", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &refresh, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &quit])?;
     TrayIconBuilder::with_id("main-tray")
         .tooltip("QuotaDock · quotas do OpenCode")
         .icon(
@@ -390,10 +389,6 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => {
                 let _ = show_flyout(app, None);
-            }
-            "refresh" => {
-                let _ = show_flyout(app, None);
-                let _ = app.emit("trigger-refresh", ());
             }
             "quit" => app.exit(0),
             _ => {}

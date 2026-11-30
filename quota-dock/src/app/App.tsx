@@ -171,12 +171,6 @@ export const App: React.FC = () => {
           ? err
           : "Falha ao atualizar. A leitura anterior pode ter mudado.";
       setError(message);
-      setSnapshots((prev) =>
-        prev.map((s) => ({
-          ...s,
-          status: s.status === "ok" || s.status === "partial" ? "stale" : s.status,
-        })),
-      );
     } finally {
       setRefreshing(false);
       loading.current = false;
@@ -193,7 +187,6 @@ export const App: React.FC = () => {
       listen<QuotaSnapshot[]>("quotas-updated", (e) => {
         setSnapshots(e.payload);
       }),
-      listen("trigger-refresh", () => void loadOverview(true)),
       listen("flyout-opening", () => {
         setSettingsOpen(false);
         void loadOverview();
