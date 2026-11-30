@@ -2,8 +2,8 @@ import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QuotaCard, formatWindowLabel } from "../components/QuotaCard";
 import { Header } from "../components/Header";
-import { SettingsView } from "../components/SettingsView";
-import type { PublicSettings, QuotaSnapshot } from "../contracts";
+import { ThemePicker } from "../components/SettingsView";
+import { normalizeThemeId, type QuotaSnapshot } from "../contracts";
 
 const snapshot: QuotaSnapshot = {
   schemaVersion: 1,
@@ -263,21 +263,9 @@ describe("QuotaCard truthful presentation", () => {
     expect(html).not.toContain("OpenCode");
   });
 
-  it("renders Aparência in SettingsView with 4 radio theme options and falls back unknown legacy themes to Carbono Azul", () => {
-    const mockSettings: PublicSettings = {
-      startWithWindows: true,
-      theme: "legacy-unknown-theme",
-      googleLiveOptIn: true,
-      pollIntervalMins: 1,
-      notificationsEnabled: false,
-      notifyThreshold25: false,
-      notifyThreshold10: false,
-      notifyThreshold0: false,
-      pinned: false,
-      showInTaskbar: false,
-    };
+  it("offers four radio themes and selects Carbono Azul for an unknown stored theme", () => {
     const html = renderToStaticMarkup(
-      <SettingsView initialSettings={mockSettings} />,
+      <ThemePicker activeTheme={normalizeThemeId("legacy-unknown-theme")} disabled={false} onSelect={() => {}} />,
     );
     expect(html).toContain("Aparência");
     expect(html).toContain("Carbono Azul");

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Header } from "../components/Header";
@@ -97,7 +97,7 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
 
@@ -232,7 +232,6 @@ export const App: React.FC = () => {
       ref={panel}
       className="window-container"
       data-motion="hidden"
-      data-theme={theme}
     >
       <Header
         refreshing={refreshing}

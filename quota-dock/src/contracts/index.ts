@@ -109,7 +109,6 @@ export interface ThemeOption {
   id: ThemeId;
   name: string;
   description: string;
-  swatches: readonly [string, string, string];
 }
 
 export const THEME_OPTIONS: readonly ThemeOption[] = [
@@ -117,25 +116,21 @@ export const THEME_OPTIONS: readonly ThemeOption[] = [
     id: "carbon-dark",
     name: "Carbono Azul",
     description: "Grafite neutro e azul clássico",
-    swatches: ["#111317", "#0a84ff", "#68b1ff"],
   },
   {
     id: "iris",
     name: "Íris",
     description: "Violeta profundo e lavanda",
-    swatches: ["#13101e", "#8b6eff", "#c7b6ff"],
   },
   {
     id: "ember",
     name: "Brasa",
     description: "Carvão quente e cobre",
-    swatches: ["#161210", "#d97343", "#f0aa84"],
   },
   {
     id: "light",
     name: "Porcelana",
     description: "Marfim claro e framboesa",
-    swatches: ["#f8f4ee", "#b83363", "#9b2350"],
   },
 ] as const;
 
@@ -166,7 +161,7 @@ export interface PublicSettings {
 
 export interface SafeSettingsPatch {
   startWithWindows?: boolean;
-  theme?: ThemeId | string;
+  theme?: ThemeId;
   googleLiveOptIn?: boolean;
   pollIntervalMins?: number;
   notificationsEnabled?: boolean;
