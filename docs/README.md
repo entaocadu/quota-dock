@@ -1,6 +1,6 @@
 # Documentação do QuotaDock
 
-O QuotaDock acompanha as quotas das contas usadas no OpenCode. Estes guias descrevem o aplicativo publicado na série 0.3, incluindo seus requisitos e o significado das fontes.
+O QuotaDock acompanha as quotas das contas usadas no OpenCode. Estes guias descrevem o aplicativo publicado na versão 0.4.0, incluindo seus requisitos e o significado das fontes.
 
 ## Usar o aplicativo
 

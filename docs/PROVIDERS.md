@@ -9,6 +9,7 @@ O objetivo do QuotaDock é acompanhar as contas que você usa no OpenCode. Uma l
 | OpenAI / login OpenCode compatível | Credencial salva, somente leitura + `wham/usage` | Limites Codex quando o token permite a consulta |
 | OpenAI / login local Codex | Token de acesso salvo, somente leitura + `wham/usage` | Limites Codex da conta, sem executar Codex |
 | Google / cache OpenCode | Último snapshot salvo pelo plugin | Leitura anterior identificada como tal |
+| Antigravity CLI / T3 | Coletor sob demanda opcional + snapshot atômico local | Quotas por modelo e janelas de limite do perfil CLI |
 
 ## Google: modelos e famílias
 
@@ -24,9 +25,11 @@ O login atual do compartilhamento OpenCode pode ter público/escopo diferente, d
 
 **A quota Codex da conta não é uma medição do teto específico do compartilhamento da assinatura com OpenCode. Esse teto separado não é informado por esta resposta.** O fato de a conta ser a mesma não torna as duas medidas equivalentes.
 
-## Atualização e falhas
+## Atualização manual e concorrência
 
-As consultas são feitas ao abrir, em intervalos configurados e pelo botão de atualização. A leitura ao abrir pode aproveitar um resultado de até 15 segundos; a atualização manual força a consulta. As requisições têm timeout e não são um fluxo de eventos em tempo real.
+Ao abrir, o painel exibe imediatamente a última leitura salva em cache local. O botão **Atualizar quotas** realiza a consulta das contas sob demanda. Não há timers periódicos em segundo plano.
+
+As requisições para contas Google e OpenAI são executadas com concorrência limitada (até 6 consultas simultâneas por provedor), garantindo rapidez sem sobrecarregar a rede nem alterar a ordem dos cartões. As requisições possuem timeout e não são um fluxo de eventos em tempo real.
 
 | Estado na interface | Interpretação |
 |---|---|
