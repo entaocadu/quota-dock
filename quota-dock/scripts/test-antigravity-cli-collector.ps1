@@ -87,6 +87,64 @@ public static class MockAgy {
             return 0;
         }
 
+        if (mode.StartsWith("sync|")) {
+            string[] parts = mode.Split('|');
+            string barrierDir = parts[1];
+            int expectedCount = int.Parse(parts[2]);
+            string profileId = parts[3];
+
+            string enteredFile = Path.Combine(barrierDir, profileId + ".entered");
+            File.WriteAllText(enteredFile, DateTime.UtcNow.Ticks.ToString());
+
+            DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+            bool allEntered = false;
+            while (DateTime.UtcNow < deadline) {
+                string[] files = Directory.GetFiles(barrierDir, "*.entered");
+                if (files.Length >= expectedCount) {
+                    allEntered = true;
+                    break;
+                }
+                Thread.Sleep(20);
+            }
+
+            if (!allEntered) {
+                Console.Error.WriteLine("Barrier timeout for profile " + profileId);
+                return 10;
+            }
+
+            string witnessFile = Path.Combine(barrierDir, profileId + ".overlapped");
+            File.WriteAllText(witnessFile, "1");
+
+            Console.WriteLine("{\"num_turns\":0,\"command\":{\"name\":\"usage\",\"data\":{\"groups\":[{\"name\":\"Gemini Models\",\"buckets\":[{\"window\":\"weekly\",\"remaining_fraction\":0.8,\"reset_time\":\"2026-12-05T00:00:00Z\"}]}]}}}");
+            return 0;
+        }
+
+        if (mode.StartsWith("single_instance_check|")) {
+            string[] parts = mode.Split('|');
+            string lockPath = parts[1];
+            string countPath = parts[2];
+
+            FileStream fs = null;
+            try {
+                fs = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            } catch (Exception ex) {
+                Console.Error.WriteLine("Single instance violation: " + ex.Message);
+                return 99;
+            }
+
+            int count = 0;
+            if (File.Exists(countPath)) {
+                int.TryParse(File.ReadAllText(countPath).Trim(), out count);
+            }
+            File.WriteAllText(countPath, (count + 1).ToString());
+
+            Thread.Sleep(150);
+            fs.Dispose();
+
+            Console.WriteLine("{\"num_turns\":0,\"command\":{\"name\":\"usage\",\"data\":{\"groups\":[{\"name\":\"Gemini Models\",\"buckets\":[{\"window\":\"5h\",\"remaining_fraction\":0.6,\"reset_time\":\"2026-11-30T12:00:00Z\"}]}]}}}");
+            return 0;
+        }
+
         Console.WriteLine("{\"num_turns\":0,\"command\":{\"name\":\"usage\",\"data\":{\"groups\":[{\"name\":\"Gemini Models\",\"buckets\":[{\"window\":\"weekly\",\"remaining_fraction\":0.55,\"reset_time\":\"2026-12-05T04:15:53Z\"},{\"window\":\"5h\",\"remaining_fraction\":0.9,\"reset_time\":\"2026-11-30T08:46:56Z\"}]},{\"name\":\"Claude and GPT models\",\"buckets\":[{\"window\":\"weekly\",\"remaining_fraction\":1,\"reset_time\":\"1970-01-01T00:00:00Z\"},{\"window\":\"5h\",\"remaining_fraction\":0.81,\"reset_time\":\"2026-11-30T13:00:00Z\"}]}]}}}");
         return 0;
     }
@@ -338,6 +396,227 @@ else {
     $emptyExitCode = $procEmpty.ExitCode
     $procEmpty.Dispose()
     Assert-True ($emptyExitCode -eq 1) "GUI helper with empty arguments must exit with code 1 (got $emptyExitCode)"
+
+    # --- Test 9: Deterministic 4-profile concurrent overlap proof with synchronized barrier markers ---
+    $barrierDir = Join-Path $workRoot 'barrier-test9'
+    [void][System.IO.Directory]::CreateDirectory($barrierDir)
+
+    $syncProfiles = @('sync_1', 'sync_2', 'sync_3', 'sync_4')
+    $syncAccounts = New-Object System.Collections.Generic.List[object]
+    foreach ($sp in $syncProfiles) {
+        $spDir = Get-MockProfileDir $sp
+        [void][System.IO.Directory]::CreateDirectory($spDir)
+        [System.IO.File]::WriteAllText((Join-Path $spDir 'antigravity-oauth-token'), 'dummy')
+        [System.IO.File]::WriteAllText((Join-Path $spDir 'mock-mode.txt'), "sync|$barrierDir|4|$sp")
+        $syncAccounts.Add([ordered]@{ id = $sp; label = "Label $sp" })
+    }
+
+    $syncConfig = [ordered]@{ accounts = $syncAccounts.ToArray() }
+    $syncConfigJson = ConvertTo-Json -InputObject $syncConfig -Depth 5
+    $syncConfigPath = Join-Path $workRoot 'sync-accounts.json'
+    [System.IO.File]::WriteAllText($syncConfigPath, $syncConfigJson, (New-Object System.Text.UTF8Encoding ($false)))
+    $syncOut = Join-Path $workRoot 'out\sync-overlap.json'
+
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $collectorScript `
+        -OutputPath $syncOut `
+        -ConfigPath $syncConfigPath `
+        -T3UserDataDir $t3Root `
+        -AgyPath $mockExe `
+        -PrintTimeoutSeconds 5 `
+        -TimeoutSeconds 10 `
+        -MaxConcurrency 4
+    Assert-True ($LASTEXITCODE -eq 0) "Synchronized concurrent overlap run failed with exit code $LASTEXITCODE"
+
+    $syncDoc = ([System.IO.File]::ReadAllText($syncOut, [System.Text.Encoding]::UTF8)) | ConvertFrom-Json
+    Assert-True ($syncDoc.accounts.Count -eq 4) 'Expected 4 accounts in synchronized snapshot'
+    foreach ($acc in $syncDoc.accounts) {
+        Assert-True ($acc.state -eq 'ok') "Profile $($acc.id) should have succeeded in barrier"
+        Assert-True (-not [string]::IsNullOrWhiteSpace($acc.observed_at)) "Profile $($acc.id) observed_at must be populated"
+        Assert-True ($acc.windows.Count -eq 1 -and $acc.windows[0].remaining_fraction -eq 0.8) "Profile $($acc.id) windows mismatch"
+    }
+
+    # Verify that all 4 profiles reached the barrier concurrently
+    foreach ($sp in $syncProfiles) {
+        $witnessPath = Join-Path $barrierDir "$sp.overlapped"
+        Assert-True (Test-Path -LiteralPath $witnessPath) "Missing deterministic overlap witness file for $sp"
+    }
+
+    # --- Test 10: Duplicate accounts referencing the same profile do not run twice in parallel, execute once, and preserve all account entries and order ---
+    $dupLockPath = Join-Path $workRoot 'dup-active.lock'
+    $dupCountPath = Join-Path $workRoot 'dup-run-count.txt'
+    if (Test-Path -LiteralPath $dupLockPath) { Remove-Item -LiteralPath $dupLockPath -Force }
+    if (Test-Path -LiteralPath $dupCountPath) { Remove-Item -LiteralPath $dupCountPath -Force }
+
+    $sharedDir = Get-MockProfileDir 'acc_shared'
+    $otherDir = Get-MockProfileDir 'acc_distinct'
+    [void][System.IO.Directory]::CreateDirectory($sharedDir)
+    [void][System.IO.Directory]::CreateDirectory($otherDir)
+    [System.IO.File]::WriteAllText((Join-Path $sharedDir 'antigravity-oauth-token'), 'dummy')
+    [System.IO.File]::WriteAllText((Join-Path $otherDir 'antigravity-oauth-token'), 'dummy')
+
+    [System.IO.File]::WriteAllText((Join-Path $sharedDir 'mock-mode.txt'), "single_instance_check|$dupLockPath|$dupCountPath")
+    [System.IO.File]::WriteAllText((Join-Path $otherDir 'mock-mode.txt'), 'ok')
+
+    $dupConfigJson = @'
+{
+  "accounts": [
+    { "id": "acc_shared", "label": "Shared Primary" },
+    { "id": "acc_distinct", "label": "Distinct Secondary" },
+    { "id": "acc_shared", "label": "Shared Tertiary" }
+  ]
+}
+'@
+    $dupConfigPath = Join-Path $workRoot 'dup-accounts-config.json'
+    [System.IO.File]::WriteAllText($dupConfigPath, $dupConfigJson, (New-Object System.Text.UTF8Encoding ($false)))
+    $dupOut = Join-Path $workRoot 'out\dup-accounts.json'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $collectorScript `
+        -OutputPath $dupOut `
+        -ConfigPath $dupConfigPath `
+        -T3UserDataDir $t3Root `
+        -AgyPath $mockExe `
+        -PrintTimeoutSeconds 5 `
+        -TimeoutSeconds 10 `
+        -MaxConcurrency 4
+    Assert-True ($LASTEXITCODE -eq 0) "Duplicate accounts collector run failed with exit code $LASTEXITCODE"
+
+    $dupDoc = ([System.IO.File]::ReadAllText($dupOut, [System.Text.Encoding]::UTF8)) | ConvertFrom-Json
+    Assert-True ($dupDoc.accounts.Count -eq 3) 'All configured accounts must be preserved in snapshot'
+    Assert-True ($dupDoc.accounts[0].label -eq 'Shared Primary' -and $dupDoc.accounts[0].id -eq 'acc_shared') 'Account 0 order/data mismatch'
+    Assert-True ($dupDoc.accounts[1].label -eq 'Distinct Secondary' -and $dupDoc.accounts[1].id -eq 'acc_distinct') 'Account 1 order/data mismatch'
+    Assert-True ($dupDoc.accounts[2].label -eq 'Shared Tertiary' -and $dupDoc.accounts[2].id -eq 'acc_shared') 'Account 2 order/data mismatch'
+    Assert-True ($dupDoc.accounts[0].state -eq 'ok' -and $dupDoc.accounts[1].state -eq 'ok' -and $dupDoc.accounts[2].state -eq 'ok') 'All accounts should have state ok'
+
+    # Verify that acc_shared was executed exactly once (no parallel runs and no duplicate runs)
+    Assert-True (Test-Path -LiteralPath $dupCountPath) 'Run count file must exist'
+    $actualRunCount = [int](Get-Content -LiteralPath $dupCountPath -Raw).Trim()
+    Assert-True ($actualRunCount -eq 1) "Shared profile must run exactly once for the batch, got $actualRunCount"
+
+    # --- Test 11: Concurrent failure preservation and full temporary resource cleanup ---
+    $failP1 = Get-MockProfileDir 'fail_ok'
+    $failP2 = Get-MockProfileDir 'fail_hang'
+    $failP3 = Get-MockProfileDir 'fail_auth'
+    $failP4 = Get-MockProfileDir 'fail_no_token'
+
+    [void][System.IO.Directory]::CreateDirectory($failP1)
+    [void][System.IO.Directory]::CreateDirectory($failP2)
+    [void][System.IO.Directory]::CreateDirectory($failP3)
+    [void][System.IO.Directory]::CreateDirectory($failP4)
+
+    [System.IO.File]::WriteAllText((Join-Path $failP1 'antigravity-oauth-token'), 'dummy')
+    [System.IO.File]::WriteAllText((Join-Path $failP1 'mock-mode.txt'), 'ok')
+
+    [System.IO.File]::WriteAllText((Join-Path $failP2 'antigravity-oauth-token'), 'dummy')
+    [System.IO.File]::WriteAllText((Join-Path $failP2 'mock-mode.txt'), 'hang')
+
+    [System.IO.File]::WriteAllText((Join-Path $failP3 'antigravity-oauth-token'), 'dummy')
+    [System.IO.File]::WriteAllText((Join-Path $failP3 'mock-mode.txt'), 'auth_error')
+
+    # Note: failP4 has no token
+
+    $failConfigJson = @'
+{
+  "accounts": [
+    { "id": "fail_ok", "label": "Fail Ok" },
+    { "id": "fail_hang", "label": "Fail Hang" },
+    { "id": "fail_auth", "label": "Fail Auth" },
+    { "id": "fail_no_token", "label": "Fail No Token" }
+  ]
+}
+'@
+    $failConfigPath = Join-Path $workRoot 'fail-accounts-config.json'
+    [System.IO.File]::WriteAllText($failConfigPath, $failConfigJson, (New-Object System.Text.UTF8Encoding ($false)))
+    $failOut = Join-Path $workRoot 'out\fail-concurrent.json'
+    $priorSeedSnapshot = @'
+{
+  "version": 1,
+  "accounts": [
+    {
+      "id": "fail_ok",
+      "label": "Fail Ok",
+      "observed_at": "2026-11-20T00:00:00Z",
+      "state": "ok",
+      "windows": [
+        { "group": "Old Group", "window": "old", "remaining_fraction": 0.1, "reset_at": "2026-11-21T00:00:00Z" }
+      ]
+    },
+    {
+      "id": "fail_hang",
+      "label": "Fail Hang",
+      "observed_at": "2026-11-20T01:00:00Z",
+      "state": "ok",
+      "windows": [
+        { "group": "Hang Group", "window": "hang_win", "remaining_fraction": 0.42, "reset_at": "2026-11-21T01:00:00Z" }
+      ]
+    },
+    {
+      "id": "fail_auth",
+      "label": "Fail Auth",
+      "observed_at": "2026-11-20T02:00:00Z",
+      "state": "ok",
+      "windows": [
+        { "group": "Auth Group", "window": "auth_win", "remaining_fraction": 0.77, "reset_at": "2026-11-21T02:00:00Z" }
+      ]
+    },
+    {
+      "id": "fail_no_token",
+      "label": "Fail No Token",
+      "observed_at": "2026-11-20T03:00:00Z",
+      "state": "ok",
+      "windows": [
+        { "group": "NoToken Group", "window": "notoken_win", "remaining_fraction": 0.99, "reset_at": "2026-11-21T03:00:00Z" }
+      ]
+    }
+  ]
+}
+'@
+    [System.IO.File]::WriteAllText($failOut, $priorSeedSnapshot, (New-Object System.Text.UTF8Encoding ($false)))
+
+    $tempBefore = @(Get-ChildItem -Path ([System.IO.Path]::GetTempPath()) -Filter 'qd-agy-*' -Directory -ErrorAction SilentlyContinue)
+
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $collectorScript `
+        -OutputPath $failOut `
+        -ConfigPath $failConfigPath `
+        -T3UserDataDir $t3Root `
+        -AgyPath $mockExe `
+        -PrintTimeoutSeconds 2 `
+        -TimeoutSeconds 3 `
+        -MaxConcurrency 4
+    Assert-True ($LASTEXITCODE -eq 0) "Concurrent failure-preservation collector run failed with exit code $LASTEXITCODE"
+
+    $failDoc = ([System.IO.File]::ReadAllText($failOut, [System.Text.Encoding]::UTF8)) | ConvertFrom-Json
+    Assert-True ($failDoc.accounts.Count -eq 4) 'Expected 4 accounts in failure test snapshot'
+
+    $f1 = $failDoc.accounts[0]
+    Assert-True ($f1.state -eq 'ok') 'fail_ok state must be ok'
+    Assert-True ($f1.observed_at -ne '2026-11-20T00:00:00Z') 'fail_ok observed_at must be updated with fresh timestamp'
+    Assert-True ($f1.windows[0].group -eq 'Gemini Models') 'fail_ok windows must be updated'
+
+    $f2 = $failDoc.accounts[1]
+    Assert-True ($f2.state -eq 'unavailable') 'fail_hang state must be unavailable'
+    Assert-True ($f2.observed_at -eq '2026-11-20T01:00:00Z') 'fail_hang must preserve prior observed_at'
+    Assert-True ($f2.windows.Count -eq 1 -and $f2.windows[0].group -eq 'Hang Group') 'fail_hang must preserve prior windows'
+
+    $hangPidFile = Join-Path $failP2 'child-pid.txt'
+    if (Test-Path -LiteralPath $hangPidFile) {
+        $hangPid = [int](Get-Content -LiteralPath $hangPidFile -Raw).Trim()
+        $lingeringProc = Get-Process -Id $hangPid -ErrorAction SilentlyContinue
+        Assert-True ($null -eq $lingeringProc) "Hung child process $hangPid should have been killed by Stop-ProcessTree"
+    }
+
+    $f3 = $failDoc.accounts[2]
+    Assert-True ($f3.state -eq 'auth_required') 'fail_auth state must be auth_required'
+    Assert-True ($f3.observed_at -eq '2026-11-20T02:00:00Z') 'fail_auth must preserve prior observed_at'
+    Assert-True ($f3.windows.Count -eq 1 -and $f3.windows[0].group -eq 'Auth Group') 'fail_auth must preserve prior windows'
+
+    $f4 = $failDoc.accounts[3]
+    Assert-True ($f4.state -eq 'auth_required') 'fail_no_token state must be auth_required'
+    Assert-True ($f4.observed_at -eq '2026-11-20T03:00:00Z') 'fail_no_token must preserve prior observed_at'
+    Assert-True ($f4.windows.Count -eq 1 -and $f4.windows[0].group -eq 'NoToken Group') 'fail_no_token must preserve prior windows'
+
+    # Verify temp resource cleanup: all temporary qd-agy-* directories must have been cleanly removed
+    $tempAfter = @(Get-ChildItem -Path ([System.IO.Path]::GetTempPath()) -Filter 'qd-agy-*' -Directory -ErrorAction SilentlyContinue)
+    $leakedDirs = @($tempAfter | Where-Object { $tempBefore.FullName -notcontains $_.FullName })
+    Assert-True ($leakedDirs.Count -eq 0) "Leaked temporary directories found: $($leakedDirs -join ', ')"
 
     Write-Output 'ALL_MOCK_AND_TASK_TESTS_PASSED'
 }
