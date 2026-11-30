@@ -4,16 +4,13 @@ param(
     [string]$Action = 'Register',
     [string]$TaskName = 'QuotaDock-Antigravity-CLI-Quotas',
     [string]$TaskPath = '\',
-    [ValidateRange(1, 1440)]
-    [int]$IntervalMinutes = 5,
     [string]$CollectorScriptPath,
     [string]$LauncherPath,
     [string]$OutputPath,
     [string]$ConfigPath,
     [string]$AccountsJson,
     [string]$T3UserDataDir,
-    [string]$AgyPath,
-    [switch]$SkipImmediateRun
+    [string]$AgyPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -93,38 +90,16 @@ using System.Text;
 public static class Program {
     public static int Main(string[] args) {
         try {
-            string psArgs = null;
-            if (args != null && args.Length >= 2 &&
-                (string.Equals(args[0], "-encodedArgs", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(args[0], "/encodedArgs", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(args[0], "-base64", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(args[0], "/base64", StringComparison.OrdinalIgnoreCase))) {
-                byte[] raw = Convert.FromBase64String(args[1]);
-                psArgs = Encoding.UTF8.GetString(raw);
+            if (args.Length != 2 || args[0] != "-encodedArgs") {
+                return 1;
             }
-            else if (args != null && args.Length == 1 &&
-                     (args[0].StartsWith("-encodedArgs:", StringComparison.OrdinalIgnoreCase) ||
-                      args[0].StartsWith("/encodedArgs:", StringComparison.OrdinalIgnoreCase) ||
-                      args[0].StartsWith("-base64:", StringComparison.OrdinalIgnoreCase) ||
-                      args[0].StartsWith("/base64:", StringComparison.OrdinalIgnoreCase))) {
-                int colon = args[0].IndexOf(':');
-                byte[] raw = Convert.FromBase64String(args[0].Substring(colon + 1));
-                psArgs = Encoding.UTF8.GetString(raw);
-            }
-            else if (args != null && args.Length > 0) {
-                psArgs = string.Join(" ", args);
-            }
-
+            string psArgs = Encoding.UTF8.GetString(Convert.FromBase64String(args[1]));
             if (string.IsNullOrEmpty(psArgs)) {
                 return 1;
             }
 
             string sysDir = Environment.GetFolderPath(Environment.SpecialFolder.System);
             string psPath = Path.Combine(sysDir, @"WindowsPowerShell\v1.0\powershell.exe");
-            if (!File.Exists(psPath)) {
-                psPath = "powershell.exe";
-            }
-
             ProcessStartInfo psi = new ProcessStartInfo();
             psi.FileName = psPath;
             psi.Arguments = psArgs;
@@ -207,16 +182,9 @@ function Compile-LauncherExecutable {
 function New-CollectorTaskXml {
     param(
         [Parameter(Mandatory = $true)][string]$CurrentUser,
-        [Parameter(Mandatory = $true)][int]$EveryMinutes,
         [Parameter(Mandatory = $true)][string]$LauncherExecutable,
         [Parameter(Mandatory = $true)][string]$TaskArguments
     )
-
-    $logonTrigger = New-ScheduledTaskTrigger -AtLogOn -User $CurrentUser
-    $periodicTrigger = New-ScheduledTaskTrigger -Once `
-        -At (Get-Date).AddMinutes($EveryMinutes) `
-        -RepetitionInterval (New-TimeSpan -Minutes $EveryMinutes)
-    $periodicTrigger.Repetition.StopAtDurationEnd = $false
 
     $taskAction = New-ScheduledTaskAction -Execute $LauncherExecutable -Argument $TaskArguments
     $taskSettings = New-ScheduledTaskSettingsSet `
@@ -224,7 +192,6 @@ function New-CollectorTaskXml {
         -MultipleInstances IgnoreNew `
         -AllowStartIfOnBatteries `
         -DontStopIfGoingOnBatteries `
-        -StartWhenAvailable `
         -ExecutionTimeLimit (New-TimeSpan -Minutes 3)
     $taskPrincipal = New-ScheduledTaskPrincipal `
         -UserId $CurrentUser `
@@ -233,10 +200,9 @@ function New-CollectorTaskXml {
 
     $taskObj = New-ScheduledTask `
         -Action $taskAction `
-        -Trigger @($logonTrigger, $periodicTrigger) `
         -Settings $taskSettings `
         -Principal $taskPrincipal `
-        -Description 'QuotaDock Antigravity CLI local quota snapshot collector'
+        -Description 'Collects Antigravity quotas when requested by QuotaDock'
 
     return (Export-ScheduledTask -InputObject $taskObj)
 }
@@ -289,7 +255,6 @@ $taskArgs = Build-LauncherArguments -PsArguments $collectorPsArgs
 
 $taskXml = New-CollectorTaskXml `
     -CurrentUser $currentUser `
-    -EveryMinutes $IntervalMinutes `
     -LauncherExecutable $resolvedLauncher `
     -TaskArguments $taskArgs
 
@@ -306,8 +271,4 @@ $targetLabel = "$TaskPath$TaskName"
 if ($PSCmdlet.ShouldProcess($targetLabel, 'Register scheduled task')) {
     Compile-LauncherExecutable -OutputExecutablePath $resolvedLauncher
     Register-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -Xml $taskXml -Force | Out-Null
-
-    if (-not $SkipImmediateRun) {
-        Start-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath
-    }
 }

@@ -242,9 +242,11 @@ public static class MockAgy {
     Assert-True (-not (Test-Path -LiteralPath $testDryRunLauncher)) 'PrintXml must have no effect on disk (no launcher compilation)'
 
     [xml]$parsedTask = $xmlOutput
-    Assert-True ($null -ne $parsedTask.Task.Triggers.LogonTrigger) 'Task must use LogonTrigger'
-    Assert-True ($parsedTask.Task.Triggers.TimeTrigger.Repetition.Interval -eq 'PT5M') 'Task must repeat every five minutes without a new logon'
-    Assert-True ($parsedTask.Task.Triggers.TimeTrigger.Repetition.StopAtDurationEnd -eq 'false') 'Task repetition must not stop at duration end'
+    $service = New-Object -ComObject 'Schedule.Service'
+    $taskDefinition = $service.NewTask(0)
+    $taskDefinition.XmlText = $xmlOutput
+    Assert-True ($taskDefinition.Triggers.Count -eq 0) 'Task must have no automatic triggers'
+    Assert-True ($taskDefinition.Settings.AllowDemandStart) 'Task must support on-demand starts'
     Assert-True ($parsedTask.Task.Settings.MultipleInstancesPolicy -eq 'IgnoreNew') 'Task must ignore concurrency (IgnoreNew)'
     Assert-True ($parsedTask.Task.Settings.Hidden -eq 'true') 'Task must be hidden'
     Assert-True ($parsedTask.Task.Principals.Principal.RunLevel -eq 'LeastPrivilege') 'Task must run unprivileged'
