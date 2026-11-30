@@ -279,7 +279,18 @@ function Stop-ProcessTree {
     try {
         $taskkill = Join-Path $env:SystemRoot 'System32\taskkill.exe'
         if ([System.IO.File]::Exists($taskkill)) {
-            & $taskkill /PID $Process.Id /T /F 2>$null | Out-Null
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $taskkill
+            $psi.Arguments = "/PID $($Process.Id) /T /F"
+            $psi.CreateNoWindow = $true
+            $psi.UseShellExecute = $false
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $killProc = [System.Diagnostics.Process]::Start($psi)
+            if ($null -ne $killProc) {
+                [void]$killProc.WaitForExit(3000)
+                $killProc.Dispose()
+            }
         }
     }
     catch {}

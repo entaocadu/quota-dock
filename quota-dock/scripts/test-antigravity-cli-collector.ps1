@@ -229,14 +229,18 @@ public static class MockAgy {
     Assert-True ($singleRaw -match '"accounts"\s*:\s*\[') 'Single account must serialize as JSON array'
     Assert-True ($singleRaw -match '"windows"\s*:\s*\[') 'Empty windows must serialize as JSON array'
 
-    # --- Test 4: Scheduled task XML validation & -WhatIf dry run (without installing) ---
+    # --- Test 4: Scheduled task XML validation & -WhatIf dry run (without installing or compiling) ---
     $testTaskName = 'QuotaDock-Test-NonExistent-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
+    $testDryRunLauncher = Join-Path $workRoot 'dryrun\quotadock-quota-runner.exe'
     $xmlOutput = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $taskScript `
         -Action PrintXml `
         -TaskName $testTaskName `
+        -LauncherPath $testDryRunLauncher `
         -OutputPath $outPath `
         -ConfigPath $configPath) -join "`n"
     Assert-True ($LASTEXITCODE -eq 0) 'Task PrintXml failed'
+    Assert-True (-not (Test-Path -LiteralPath $testDryRunLauncher)) 'PrintXml must have no effect on disk (no launcher compilation)'
+
     [xml]$parsedTask = $xmlOutput
     Assert-True ($null -ne $parsedTask.Task.Triggers.LogonTrigger) 'Task must use LogonTrigger'
     Assert-True ($parsedTask.Task.Triggers.TimeTrigger.Repetition.Interval -eq 'PT5M') 'Task must repeat every five minutes without a new logon'
@@ -245,17 +249,93 @@ public static class MockAgy {
     Assert-True ($parsedTask.Task.Settings.Hidden -eq 'true') 'Task must be hidden'
     Assert-True ($parsedTask.Task.Principals.Principal.RunLevel -eq 'LeastPrivilege') 'Task must run unprivileged'
     Assert-True ($parsedTask.Task.Principals.Principal.LogonType -eq 'InteractiveToken') 'Task must use InteractiveToken'
-    Assert-True ($parsedTask.Task.Actions.Exec.Arguments -match '-WindowStyle Hidden') 'Task action must hide PowerShell window'
+    Assert-True ($parsedTask.Task.Actions.Exec.Command -eq $testDryRunLauncher) 'Task action command must invoke the launcher executable'
+    Assert-True ($parsedTask.Task.Actions.Exec.Arguments -match '^-encodedArgs\s+[A-Za-z0-9+/=]+$') 'Task action must pass -encodedArgs with Base64 payload'
+    Assert-True ($parsedTask.Task.Actions.Exec.Arguments -notmatch '-WindowStyle Hidden') 'Task action arguments must retire -WindowStyle Hidden'
+
+    $argParts = $parsedTask.Task.Actions.Exec.Arguments -split '\s+'
+    $decodedTaskArgs = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($argParts[1]))
+    Assert-True ($decodedTaskArgs -notmatch '-WindowStyle Hidden') 'Decoded arguments must retire -WindowStyle Hidden'
+    Assert-True ($decodedTaskArgs -match '-NoProfile' -and $decodedTaskArgs -match '-ExecutionPolicy Bypass' -and $decodedTaskArgs -match '-File\s+"?' -and $decodedTaskArgs -match '-Quiet') 'Decoded arguments must preserve core collector execution arguments'
 
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $taskScript `
         -Action Register `
         -TaskName $testTaskName `
+        -LauncherPath $testDryRunLauncher `
         -OutputPath $outPath `
         -ConfigPath $configPath `
         -WhatIf | Out-Null
     Assert-True ($LASTEXITCODE -eq 0) 'Task Register -WhatIf failed'
+    Assert-True (-not (Test-Path -LiteralPath $testDryRunLauncher)) 'Register -WhatIf must not compile launcher to disk'
     $installed = Get-ScheduledTask -TaskName $testTaskName -ErrorAction SilentlyContinue
     Assert-True ($null -eq $installed) 'Dry-run must not install scheduled task'
+
+    # --- Test 5: GUI Launcher compilation & PE Subsystem verification (IMAGE_SUBSYSTEM_WINDOWS_GUI = 2) ---
+    $compiledLauncher = Join-Path $workRoot 'bin\quotadock-quota-runner.exe'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $taskScript `
+        -Action CompileLauncher `
+        -LauncherPath $compiledLauncher
+    Assert-True ($LASTEXITCODE -eq 0) 'CompileLauncher failed'
+    Assert-True (Test-Path -LiteralPath $compiledLauncher) 'Compiled launcher executable must exist'
+
+    $peBytes = [System.IO.File]::ReadAllBytes($compiledLauncher)
+    $peOffset = [System.BitConverter]::ToInt32($peBytes, 0x3C)
+    $subsystem = [System.BitConverter]::ToUInt16($peBytes, $peOffset + 24 + 68)
+    Assert-True ($subsystem -eq 2) "Launcher must be compiled with /target:winexe (IMAGE_SUBSYSTEM_WINDOWS_GUI == 2), got subsystem $subsystem"
+
+    # --- Test 6: Fixture executed by GUI helper proving GetConsoleWindow()==0 and ExitCode propagation ---
+    $probeScript = Join-Path $workRoot 'probe-console.ps1'
+    $probeSource = @'
+Add-Type -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();' -Name CTest -Namespace Win32
+$hwnd = [Win32.CTest]::GetConsoleWindow().ToInt64()
+if ($hwnd -eq 0) {
+    exit 42
+}
+else {
+    exit 7
+}
+'@
+    [System.IO.File]::WriteAllText($probeScript, $probeSource, (New-Object System.Text.UTF8Encoding ($false)))
+
+    $probeArgs = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$probeScript`""
+    $probeEncoded = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($probeArgs))
+
+    $psiProbe = New-Object System.Diagnostics.ProcessStartInfo
+    $psiProbe.FileName = $compiledLauncher
+    $psiProbe.Arguments = "-encodedArgs $probeEncoded"
+    $psiProbe.UseShellExecute = $false
+    $procProbe = [System.Diagnostics.Process]::Start($psiProbe)
+    Assert-True ($null -ne $procProbe) 'Failed to start GUI launcher probe process'
+    [void]$procProbe.WaitForExit(10000)
+    $probeExitCode = $procProbe.ExitCode
+    $procProbe.Dispose()
+    Assert-True ($probeExitCode -eq 42) "GUI helper must execute without console (GetConsoleWindow()==0) and propagate exit code 42 (got $probeExitCode)"
+
+    # --- Test 7: Error exit code propagation through GUI helper ---
+    $failArgs = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "exit 17"'
+    $failEncoded = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($failArgs))
+    $psiFail = New-Object System.Diagnostics.ProcessStartInfo
+    $psiFail.FileName = $compiledLauncher
+    $psiFail.Arguments = "-encodedArgs $failEncoded"
+    $psiFail.UseShellExecute = $false
+    $procFail = [System.Diagnostics.Process]::Start($psiFail)
+    Assert-True ($null -ne $procFail) 'Failed to start GUI launcher error probe process'
+    [void]$procFail.WaitForExit(10000)
+    $failExitCode = $procFail.ExitCode
+    $procFail.Dispose()
+    Assert-True ($failExitCode -eq 17) "GUI helper must propagate error exit code 17 (got $failExitCode)"
+
+    # --- Test 8: Invalid / empty argument handling in GUI helper ---
+    $psiEmpty = New-Object System.Diagnostics.ProcessStartInfo
+    $psiEmpty.FileName = $compiledLauncher
+    $psiEmpty.Arguments = ""
+    $psiEmpty.UseShellExecute = $false
+    $procEmpty = [System.Diagnostics.Process]::Start($psiEmpty)
+    Assert-True ($null -ne $procEmpty) 'Failed to start GUI launcher empty probe process'
+    [void]$procEmpty.WaitForExit(5000)
+    $emptyExitCode = $procEmpty.ExitCode
+    $procEmpty.Dispose()
+    Assert-True ($emptyExitCode -eq 1) "GUI helper with empty arguments must exit with code 1 (got $emptyExitCode)"
 
     Write-Output 'ALL_MOCK_AND_TASK_TESTS_PASSED'
 }

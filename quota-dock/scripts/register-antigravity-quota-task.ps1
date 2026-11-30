@@ -1,12 +1,13 @@
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
-    [ValidateSet('Register', 'Unregister', 'PrintXml')]
+    [ValidateSet('Register', 'Unregister', 'PrintXml', 'CompileLauncher')]
     [string]$Action = 'Register',
     [string]$TaskName = 'QuotaDock-Antigravity-CLI-Quotas',
     [string]$TaskPath = '\',
     [ValidateRange(1, 1440)]
     [int]$IntervalMinutes = 5,
     [string]$CollectorScriptPath,
+    [string]$LauncherPath,
     [string]$OutputPath,
     [string]$ConfigPath,
     [string]$AccountsJson,
@@ -38,7 +39,6 @@ function Build-CollectorArguments {
     $parts = New-Object System.Collections.Generic.List[string]
     $parts.Add('-NoProfile')
     $parts.Add('-NonInteractive')
-    $parts.Add('-WindowStyle Hidden')
     $parts.Add('-ExecutionPolicy Bypass')
     $parts.Add('-File ' + (Format-PsArgumentValue -Value $ScriptPath))
     $parts.Add('-Quiet')
@@ -62,11 +62,153 @@ function Build-CollectorArguments {
     return ($parts.ToArray() -join ' ')
 }
 
+function Build-LauncherArguments {
+    param([Parameter(Mandatory = $true)][string]$PsArguments)
+
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($PsArguments)
+    $b64 = [System.Convert]::ToBase64String($bytes)
+    return "-encodedArgs $b64"
+}
+
+function Get-CscCompilerPath {
+    $candidates = @(
+        (Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'),
+        (Join-Path $env:SystemRoot 'Microsoft.NET\Framework\v4.0.30319\csc.exe')
+    )
+    foreach ($cand in $candidates) {
+        if (-not [string]::IsNullOrWhiteSpace($cand) -and [System.IO.File]::Exists($cand)) {
+            return $cand
+        }
+    }
+    return $null
+}
+
+function Get-LauncherSourceCode {
+    return @'
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+
+public static class Program {
+    public static int Main(string[] args) {
+        try {
+            string psArgs = null;
+            if (args != null && args.Length >= 2 &&
+                (string.Equals(args[0], "-encodedArgs", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(args[0], "/encodedArgs", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(args[0], "-base64", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(args[0], "/base64", StringComparison.OrdinalIgnoreCase))) {
+                byte[] raw = Convert.FromBase64String(args[1]);
+                psArgs = Encoding.UTF8.GetString(raw);
+            }
+            else if (args != null && args.Length == 1 &&
+                     (args[0].StartsWith("-encodedArgs:", StringComparison.OrdinalIgnoreCase) ||
+                      args[0].StartsWith("/encodedArgs:", StringComparison.OrdinalIgnoreCase) ||
+                      args[0].StartsWith("-base64:", StringComparison.OrdinalIgnoreCase) ||
+                      args[0].StartsWith("/base64:", StringComparison.OrdinalIgnoreCase))) {
+                int colon = args[0].IndexOf(':');
+                byte[] raw = Convert.FromBase64String(args[0].Substring(colon + 1));
+                psArgs = Encoding.UTF8.GetString(raw);
+            }
+            else if (args != null && args.Length > 0) {
+                psArgs = string.Join(" ", args);
+            }
+
+            if (string.IsNullOrEmpty(psArgs)) {
+                return 1;
+            }
+
+            string sysDir = Environment.GetFolderPath(Environment.SpecialFolder.System);
+            string psPath = Path.Combine(sysDir, @"WindowsPowerShell\v1.0\powershell.exe");
+            if (!File.Exists(psPath)) {
+                psPath = "powershell.exe";
+            }
+
+            ProcessStartInfo psi = new ProcessStartInfo();
+            psi.FileName = psPath;
+            psi.Arguments = psArgs;
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+
+            using (Process process = Process.Start(psi)) {
+                if (process == null) {
+                    return 1;
+                }
+                process.WaitForExit();
+                return process.ExitCode;
+            }
+        }
+        catch {
+            return 1;
+        }
+    }
+}
+'@
+}
+
+function Compile-LauncherExecutable {
+    param(
+        [Parameter(Mandatory = $true)][string]$OutputExecutablePath
+    )
+
+    $parentDir = [System.IO.Path]::GetDirectoryName($OutputExecutablePath)
+    if (-not [string]::IsNullOrWhiteSpace($parentDir) -and -not [System.IO.Directory]::Exists($parentDir)) {
+        [void][System.IO.Directory]::CreateDirectory($parentDir)
+    }
+
+    $source = Get-LauncherSourceCode
+    $csc = Get-CscCompilerPath
+
+    if (-not [string]::IsNullOrWhiteSpace($csc)) {
+        $tempCs = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), ('qd-launcher-' + [Guid]::NewGuid().ToString('N') + '.cs'))
+        try {
+            [System.IO.File]::WriteAllText($tempCs, $source, [System.Text.Encoding]::UTF8)
+
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $csc
+            $psi.Arguments = "/nologo /target:winexe /optimize+ /out:`"$OutputExecutablePath`" `"$tempCs`""
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            if ($null -eq $proc) {
+                throw "Failed to start C# compiler: $csc"
+            }
+            $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+            $stderrTask = $proc.StandardError.ReadToEndAsync()
+            $proc.WaitForExit()
+            $outStr = $stdoutTask.GetAwaiter().GetResult()
+            $errStr = $stderrTask.GetAwaiter().GetResult()
+            $exitCode = $proc.ExitCode
+            $proc.Dispose()
+
+            if ($exitCode -ne 0 -or -not [System.IO.File]::Exists($OutputExecutablePath)) {
+                throw "C# compiler failed with exit code $exitCode`n$outStr`n$errStr"
+            }
+            return
+        }
+        finally {
+            if ([System.IO.File]::Exists($tempCs)) {
+                try { [System.IO.File]::Delete($tempCs) } catch {}
+            }
+        }
+    }
+
+    # Fallback to Add-Type in Windows PowerShell 5.1
+    Add-Type -TypeDefinition $source -OutputAssembly $OutputExecutablePath -OutputType WindowsApplication
+    if (-not [System.IO.File]::Exists($OutputExecutablePath)) {
+        throw "Failed to compile launcher assembly at $OutputExecutablePath"
+    }
+}
+
 function New-CollectorTaskXml {
     param(
         [Parameter(Mandatory = $true)][string]$CurrentUser,
         [Parameter(Mandatory = $true)][int]$EveryMinutes,
-        [Parameter(Mandatory = $true)][string]$PsExecutable,
+        [Parameter(Mandatory = $true)][string]$LauncherExecutable,
         [Parameter(Mandatory = $true)][string]$TaskArguments
     )
 
@@ -76,7 +218,7 @@ function New-CollectorTaskXml {
         -RepetitionInterval (New-TimeSpan -Minutes $EveryMinutes)
     $periodicTrigger.Repetition.StopAtDurationEnd = $false
 
-    $taskAction = New-ScheduledTaskAction -Execute $PsExecutable -Argument $TaskArguments
+    $taskAction = New-ScheduledTaskAction -Execute $LauncherExecutable -Argument $TaskArguments
     $taskSettings = New-ScheduledTaskSettingsSet `
         -Hidden `
         -MultipleInstances IgnoreNew `
@@ -108,8 +250,13 @@ if (-not [System.IO.File]::Exists($resolvedCollector)) {
     throw "Collector script not found: $resolvedCollector"
 }
 
+$collectorDir = [System.IO.Path]::GetDirectoryName($resolvedCollector)
+if ([string]::IsNullOrWhiteSpace($LauncherPath)) {
+    $LauncherPath = Join-Path $collectorDir 'quotadock-quota-runner.exe'
+}
+$resolvedLauncher = [System.IO.Path]::GetFullPath($LauncherPath)
+
 $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-$psExe = Join-Path $PSHOME 'powershell.exe'
 
 if ($Action -eq 'Unregister') {
     $fullTaskId = "$TaskPath$TaskName"
@@ -122,7 +269,15 @@ if ($Action -eq 'Unregister') {
     return
 }
 
-$taskArgs = Build-CollectorArguments `
+if ($Action -eq 'CompileLauncher') {
+    $targetLabel = $resolvedLauncher
+    if ($PSCmdlet.ShouldProcess($targetLabel, 'Compile QuotaDock launcher executable')) {
+        Compile-LauncherExecutable -OutputExecutablePath $resolvedLauncher
+    }
+    return
+}
+
+$collectorPsArgs = Build-CollectorArguments `
     -ScriptPath $resolvedCollector `
     -OutPath $OutputPath `
     -CfgPath $ConfigPath `
@@ -130,10 +285,12 @@ $taskArgs = Build-CollectorArguments `
     -T3Dir $T3UserDataDir `
     -AgyExe $AgyPath
 
+$taskArgs = Build-LauncherArguments -PsArguments $collectorPsArgs
+
 $taskXml = New-CollectorTaskXml `
     -CurrentUser $currentUser `
     -EveryMinutes $IntervalMinutes `
-    -PsExecutable $psExe `
+    -LauncherExecutable $resolvedLauncher `
     -TaskArguments $taskArgs
 
 if ($Action -eq 'PrintXml') {
@@ -147,6 +304,7 @@ if ($Action -eq 'PrintXml') {
 
 $targetLabel = "$TaskPath$TaskName"
 if ($PSCmdlet.ShouldProcess($targetLabel, 'Register scheduled task')) {
+    Compile-LauncherExecutable -OutputExecutablePath $resolvedLauncher
     Register-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -Xml $taskXml -Force | Out-Null
 
     if (-not $SkipImmediateRun) {
